@@ -183,7 +183,7 @@ def public_repos(api):
 
 HISTORY = """
 object(oid:$tip) { ... on Commit { history(first:75,after:$after) {
-    nodes { oid messageHeadline messageBody committedDate url additions deletions
+    nodes { oid message committedDate url additions deletions
         parents { totalCount } author { name email user { LOGIN_FIELDS } } }
     PAGINATION
 } } }
@@ -437,11 +437,13 @@ def collect(api):
             key = who["login"].lower()
             profiles.setdefault(key, who)
             authors[key] += 1
-            if c["committedDate"] < since:
-                continue
-            metadata["commits_year"] += 1
+            if c["committedDate"] >= since:
+                metadata["commits_year"] += 1
+            msg_lines = clean(c["message"]).split("\n")
+            title = msg_lines[0].strip() if msg_lines else "Commit"
+            body = "\n".join(msg_lines[1:]).strip()
             items.append(dict(type="commit", repo=metadata["name"], sha=sha, ref=sha[:7],
-                              title=clean(c["messageHeadline"]), body=clean(c["messageBody"]),
+                              title=title or "Commit", body=body,
                               date=c["committedDate"], url=c["url"], author=who,
                               branch=c["branches"][0], branches=c["branches"], is_merge=c["parents"]["totalCount"] > 1,
                               additions=c["additions"], deletions=c["deletions"]))

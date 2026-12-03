@@ -461,6 +461,21 @@
   }
 
   const SHA = /^[a-f0-9]{40}$/i;
+  const SYNC_CACHE = 'archsys:sync:v2';
+  const SYNC_TTL = 90000;
+  const OWNER_ALIASES = new Set(['ahmed ez-zouine', 'ahmed ezzouine', 'azouine', 'ubuntu']);
+  let baseStamp = '';
+
+  function resolveCommitAuthor(raw, commit) {
+    const linked = actor(raw.author);
+    if (linked) return linked;
+    const name = clean(commit.author?.name).trim();
+    const email = String(commit.author?.email || '').trim().toLowerCase();
+    if (email === 'ahmed.ezzouine@um5r.ac.ma' || email.startsWith('aez-zoui@') || OWNER_ALIASES.has(name.toLowerCase())) {
+      return { login: 'ahmedez-zouine', url: 'https://github.com/ahmedez-zouine', avatar: 'assets/founder-avatar.png' };
+    }
+    return { login: name || 'Unknown author' };
+  }
 
   function commitEvent(raw, repo, branch) {
     const commit = raw.commit;
@@ -469,8 +484,44 @@
     return { type: 'commit', repo, sha: raw.sha, ref: raw.sha.slice(0, 7), branch, branches: branch ? [branch] : [],
       title: title || 'Commit', body: body.join('\n').trim(), is_merge: raw.parents?.length > 1,
       date: commit.committer?.date || commit.author?.date, url: orgUrl(repo) + '/commit/' + raw.sha,
-      author: actor(raw.author) || { login: clean(commit.author?.name) || 'Unknown author' },
+      author: resolveCommitAuthor(raw, commit),
       additions: raw.stats?.additions, deletions: raw.stats?.deletions };
+  }
+
+  async function syncRepoCommits(snapRepo, existingShas) {
+    const repo = snapRepo.name;
+    const branch = snapRepo.default_branch || 'main';
+    const root = '/repos/' + ORG + '/' + encodeURIComponent(repo);
+    const found = [];
+    let sawNew = false;
+    for (let page = 1; page <= 3; page++) {
+      const batch = await github(root + '/commits?per_page=50&page=' + page);
+      if (!Array.isArray(batch) || !batch.length) break;
+      let hitExisting = false;
+      for (const item of batch) {
+        if (existingShas.has(repo + '/' + item.sha)) hitExisting = true;
+        else sawNew = true;
+        const ev = commitEvent(item, repo, branch);
+        if (ev) found.push(ev);
+      }
+      if (hitExisting || batch.length < 50) break;
+    }
+    if (!sawNew) {
+      const branches = await github(root + '/branches?per_page=25');
+      if (Array.isArray(branches)) {
+        for (const b of branches) {
+          if (!b?.name || b.name === branch || existingShas.has(repo + '/' + b.commit?.sha)) continue;
+          const batch = await github(root + '/commits?sha=' + encodeURIComponent(b.name) + '&per_page=25');
+          if (Array.isArray(batch)) {
+            for (const item of batch) {
+              const ev = commitEvent(item, repo, clean(b.name));
+              if (ev) found.push(ev);
+            }
+          }
+        }
+      }
+    }
+    return found;
   }
 
   async function pushedCommits(repo, payload) {
@@ -556,8 +607,8 @@
     const cutoff = new Date();
     cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
     for (const e of items) {
-      if (!e || !e.url || !Number.isFinite(Date.parse(e.date))) continue;
-      if (e.type === 'commit' && Date.parse(e.date) < +cutoff) continue;
+      const stamp = Date.parse(e?.date || '');
+      if (!e || !e.url || !Number.isFinite(stamp)) continue;
       const key = eventKey(e);
       const prev = byKey.get(key);
       const repo = data.repos.find((r) => r.name === e.repo);
@@ -579,12 +630,15 @@
         increment(repo, field, 1);
         increment(data.totals, field, 1);
         if (e.type === 'commit') {
-          increment(repo, 'commits_year', 1);
+          if (stamp >= +cutoff) increment(repo, 'commits_year', 1);
           repo.pushed_at = [repo.pushed_at || '', e.date].sort().pop();
           if (e.author?.login) {
             const person = data.contributors.find((a) => a.login.toLowerCase() === e.author.login.toLowerCase());
             if (person) person.commits += 1;
-            else data.contributors.push({ ...e.author, commits: 1 });
+            else {
+              data.contributors.push({ ...e.author, commits: 1 });
+              data.totals.contributors = data.contributors.length;
+            }
           }
         }
       }
@@ -597,12 +651,15 @@
           increment(data.totals, 'merges', merged);
         }
       }
-      if (prev && prev.date.slice(0, 10) in data.heatmap) data.heatmap[prev.date.slice(0, 10)]--;
-      const day = e.date.slice(0, 10);
-      data.heatmap[day] = (data.heatmap[day] || 0) + 1;
+      if (stamp >= +cutoff) {
+        if (prev && prev.date.slice(0, 10) in data.heatmap) data.heatmap[prev.date.slice(0, 10)]--;
+        const day = e.date.slice(0, 10);
+        data.heatmap[day] = (data.heatmap[day] || 0) + 1;
+      }
     }
     if (changed) {
       data.events = [...byKey.values()].sort((a, b) => b.date.localeCompare(a.date));
+      data.totals.merge_events = data.events.filter(isMerge).length;
       data.contributors.sort((a, b) => b.commits - a.commits);
     }
     return changed;
@@ -619,6 +676,22 @@
     return Number.isFinite(stamp) ? 'Updated ' + dayName.format(stamp) + ', ' + timeName.format(stamp) + ' UTC' : 'Snapshot loaded';
   }
 
+  function readSyncCache(stamp) {
+    try {
+      const raw = sessionStorage.getItem(SYNC_CACHE);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed?.base === stamp && parsed.snapshot?.events && parsed.snapshot?.repos ? parsed : null;
+    } catch { return null; }
+  }
+
+  function writeSyncCache(label) {
+    try {
+      if (!baseStamp || !data) return;
+      sessionStorage.setItem(SYNC_CACHE, JSON.stringify({ base: baseStamp, syncedAt: Date.now(), label, snapshot: data }));
+    } catch { /* storage unavailable */ }
+  }
+
   async function synchronize(manual = false) {
     if (syncing) return;
     if (!data) { await load(); return; }
@@ -629,11 +702,14 @@
     button.setAttribute('aria-busy', 'true');
     if (manual) status.textContent = 'Checking GitHub';
     let failure = null;
-    let orgChanged = false;
+    let metaChanged = false;
+    let reposSynced = false;
     const updates = [];
     try {
-      const [orgResult, eventsResult] = await Promise.allSettled([
-        github('/orgs/' + ORG), github('/orgs/' + ORG + '/events?per_page=100'),
+      const [orgResult, reposResult, eventsResult] = await Promise.allSettled([
+        github('/orgs/' + ORG),
+        github('/orgs/' + ORG + '/repos?type=public&per_page=100'),
+        github('/orgs/' + ORG + '/events?per_page=100'),
       ]);
       if (orgResult.status === 'fulfilled') {
         const raw = orgResult.value;
@@ -641,27 +717,90 @@
           const fields = { followers: raw.followers, public_repos: raw.public_repos, name: clean(raw.name || raw.login),
             description: clean(raw.description), avatar: safeLink(raw.avatar_url, true), created_at: raw.created_at };
           for (const [key, value] of Object.entries(fields)) {
-            if (value != null && data.org[key] !== value) { data.org[key] = value; orgChanged = true; }
+            if (value != null && data.org[key] !== value) { data.org[key] = value; metaChanged = true; }
+          }
+          if (Number.isFinite(raw.followers) && data.totals.followers !== raw.followers) {
+            data.totals.followers = raw.followers;
+            metaChanged = true;
           }
         }
       } else failure = orgResult.reason;
-      if (eventsResult.status === 'rejected') throw eventsResult.reason;
-      const repos = new Map(data.repos.filter((r) => r.private !== true).map((r) => [(ORG + '/' + r.name).toLowerCase(), r.name]));
-      const latest = eventsResult.value.filter((e) => e.public === true && repos.has(e.repo?.name?.toLowerCase())
-        && e.created_at > data.generated_at && !seen.has(e.id)).reverse();
-      for (const e of latest) {
-        try {
-          updates.push(...await fromPublicEvent(e, repos.get(e.repo.name.toLowerCase())));
-          seen.add(e.id);
-        } catch (error) {
-          if (error.message === '404' || error.message === '410') seen.add(e.id);
-          else { failure = error; break; }
+
+      if (reposResult.status === 'fulfilled' && Array.isArray(reposResult.value)) {
+        reposSynced = true;
+        const existingShas = new Set(data.events.filter((e) => e.type === 'commit' && e.sha).map((e) => e.repo + '/' + e.sha));
+        const liveList = reposResult.value.filter((r) => r && r.private === false && r.owner?.login?.toLowerCase() === ORG && typeof r.name === 'string');
+        for (const liveRepo of liveList) {
+          let snapRepo = data.repos.find((r) => r.name.toLowerCase() === liveRepo.name.toLowerCase());
+          if (!snapRepo) {
+            snapRepo = {
+              name: clean(liveRepo.name), url: orgUrl(liveRepo.name), description: clean(liveRepo.description),
+              languages: liveRepo.language ? { [clean(liveRepo.language)]: 1 } : {},
+              topics: Array.isArray(liveRepo.topics) ? liveRepo.topics.map(clean) : [],
+              license: liveRepo.license?.spdx_id && liveRepo.license.spdx_id !== 'NOASSERTION' ? clean(liveRepo.license.spdx_id) : clean(liveRepo.license?.name) || null,
+              default_branch: clean(liveRepo.default_branch || 'main'),
+              stars: liveRepo.stargazers_count || 0, forks: liveRepo.forks_count || 0, watchers: 0,
+              issues: 0, open_issues: 0, prs: 0, open_prs: 0, merges: 0, commits: 0, commits_year: 0,
+              pushed_at: '', archived: Boolean(liveRepo.archived), fork: Boolean(liveRepo.fork),
+              docs_url: null, ci: null, ci_status: 'available', latest_release: null, latest_tag: null
+            };
+            data.repos.push(snapRepo);
+            data.totals.repos = data.repos.length;
+            metaChanged = true;
+          }
+          if (Number.isFinite(liveRepo.stargazers_count) && snapRepo.stars !== liveRepo.stargazers_count) {
+            snapRepo.stars = liveRepo.stargazers_count;
+            data.totals.stars = data.repos.reduce((s, r) => s + (r.stars || 0), 0);
+            metaChanged = true;
+          }
+          if (Number.isFinite(liveRepo.forks_count) && snapRepo.forks !== liveRepo.forks_count) {
+            snapRepo.forks = liveRepo.forks_count;
+            data.totals.forks = data.repos.reduce((s, r) => s + (r.forks || 0), 0);
+            metaChanged = true;
+          }
+          if (liveRepo.default_branch && snapRepo.default_branch !== clean(liveRepo.default_branch)) {
+            snapRepo.default_branch = clean(liveRepo.default_branch);
+            metaChanged = true;
+          }
+          const livePush = Date.parse(liveRepo.pushed_at || '');
+          const snapPush = Date.parse(snapRepo.pushed_at || '');
+          if (Number.isFinite(livePush) && (!Number.isFinite(snapPush) || livePush > snapPush)) {
+            try {
+              updates.push(...await syncRepoCommits(snapRepo, existingShas));
+              snapRepo.pushed_at = liveRepo.pushed_at;
+              metaChanged = true;
+            } catch (error) {
+              if (error.message !== '404' && error.message !== '409') { failure = error; break; }
+            }
+          }
         }
+      } else if (reposResult.status === 'rejected') {
+        failure = reposResult.reason;
       }
+
+      if (eventsResult.status === 'fulfilled' && Array.isArray(eventsResult.value)) {
+        const repos = new Map(data.repos.filter((r) => r.private !== true).map((r) => [(ORG + '/' + r.name).toLowerCase(), r.name]));
+        const latest = eventsResult.value.filter((e) => e.public === true && repos.has(e.repo?.name?.toLowerCase())
+          && (!reposSynced || e.type !== 'PushEvent')
+          && e.created_at > data.generated_at && !seen.has(e.id)).reverse();
+        for (const e of latest) {
+          try {
+            updates.push(...await fromPublicEvent(e, repos.get(e.repo.name.toLowerCase())));
+            seen.add(e.id);
+          } catch (error) {
+            if (error.message === '404' || error.message === '410') seen.add(e.id);
+            else { failure = error; break; }
+          }
+        }
+      } else if (!reposSynced && eventsResult.status === 'rejected') {
+        throw eventsResult.reason;
+      }
+
       const changed = mergeUpdates(updates);
       if (changed) { buildCalendar(); updateSelectors(); renderFeed(); }
-      if (orgChanged || changed) publish();
-    } catch (error) { failure = error; if (orgChanged) publish(); }
+      if (metaChanged || changed) publish();
+      if (!failure) writeSyncCache(label);
+    } catch (error) { failure = error; if (metaChanged) publish(); }
     finally {
       syncing = button.disabled = false;
       button.removeAttribute('aria-busy');
@@ -676,25 +815,27 @@
     const status = $('sync-status');
     const button = $('sync-now');
     button.disabled = true;
+    let cached = null;
     try {
       const response = await fetch('data/activity.json', { cache: 'no-cache' });
       if (!response.ok) throw Error();
       const snapshot = await response.json();
       if (!Array.isArray(snapshot.events) || !Array.isArray(snapshot.repos) || !snapshot.org) throw Error();
-      data = snapshot;
+      baseStamp = snapshot.generated_at || '';
+      cached = readSyncCache(baseStamp);
+      data = cached ? cached.snapshot : snapshot;
       buildFeed();
       buildCalendar(true);
       publish();
-      status.textContent = snapshotLabel();
+      status.textContent = cached?.label ? 'Synced at ' + cached.label : snapshotLabel();
       document.documentElement.classList.add('activity-ready');
     } catch {
       data = null;
       status.textContent = 'Snapshot unavailable';
       $('activity-feed').replaceChildren(el('p', { class: 'activity-empty' }, 'The activity snapshot could not be loaded. Select Sync now to retry.'));
     } finally { button.disabled = false; }
-    if (data) {
-      const age = Date.now() - Date.parse(data.generated_at || '');
-      if (!Number.isFinite(age) || age > 15 * 60000) void synchronize(false);
+    if (data && (!cached || Date.now() - cached.syncedAt > SYNC_TTL)) {
+      void synchronize(false);
     }
   }
 

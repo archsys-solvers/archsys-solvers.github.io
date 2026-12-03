@@ -81,7 +81,7 @@
           observer.unobserve(entry.target);
         }
       }
-    }, {rootMargin: '0px 0px -6% 0px', threshold: 0.04});
+    }, {rootMargin: '0px 0px -24px 0px', threshold: 0});
     revealSections.forEach(section => observer.observe(section));
     window.addEventListener('beforeprint', () => revealSections.forEach(section => section.classList.add('in-view')));
   }
