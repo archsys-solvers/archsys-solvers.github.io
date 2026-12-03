@@ -441,8 +441,15 @@
       notes[visibility] ? el('p', 'org-scope-note', notes[visibility]) : null);
   }
 
+  let orgPainted = false;
+
   function renderOrganization(data) {
     if (!data) return;
+    if (!orgPainted) {
+      orgPainted = true;
+      document.documentElement.classList.add('org-animate-in');
+      window.setTimeout(() => document.documentElement.classList.remove('org-animate-in'), 1100);
+    }
     const metaRepos = new Set(['.github', 'archsys-solvers.github.io']);
     const repos = [...(data.repos || [])].sort((a, b) =>
       Number(metaRepos.has(a.name)) - Number(metaRepos.has(b.name))
