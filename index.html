@@ -1,313 +1,385 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="only light">
-  <title>archsys-solvers</title>
-  <meta name="description" content="High-Performance Architecture-Aware Numerical Solvers in C++17">
-  <link rel="icon" type="image/svg+xml" href="logo.svg">
-  <style>
-    :root {
-      --bg: #ffffff;
-      --text: #0a0a0a;
-      --muted: #6b7280;
-      --border: #e5e7eb;
-      --shadow: rgba(10, 10, 10, 0.14);
-
-      /* Physics-based spring easing curve via CSS linear() */
-      --spring-easing: linear(
-        0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%,
-        1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%,
-        1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%,
-        0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1
-      );
-
-      color-scheme: only light;
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background-color: var(--bg);
-      color: var(--text);
-      min-height: 100dvh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 2rem 1.25rem;
-      text-align: center;
-      overflow-x: hidden;
-    }
-
-    .container {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 1.15rem;
-      max-width: 540px;
-      width: 100%;
-    }
-
-    /* Logo Stage: static, crisp mathematical unit-circle frame around the large 3D knot */
-    .logo-stage {
-      position: relative;
-      width: clamp(310px, 56vw, 400px);
-      height: clamp(310px, 56vw, 400px);
-      display: grid;
-      place-items: center;
-      perspective: 900px;
-    }
-
-    .math-circle {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      color: var(--text);
-      pointer-events: none;
-      overflow: visible;
-    }
-
-    .math-label-major {
-      font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-      font-size: 13px;
-      font-weight: 500;
-      fill: currentColor;
-      fill-opacity: 0.82;
-      user-select: none;
-    }
-
-    .math-label-minor {
-      font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-      font-size: 10.5px;
-      font-weight: 400;
-      fill: currentColor;
-      fill-opacity: 0.50;
-      user-select: none;
-    }
-
-    .logo-tilt {
-      --rx: 0deg;
-      --ry: 0deg;
-      display: grid;
-      place-items: center;
-      transform: rotateX(var(--rx)) rotateY(var(--ry));
-    }
-
-    .logo-link {
-      display: inline-grid;
-      place-items: center;
-      border-radius: 50%;
-      outline-offset: 8px;
-    }
-
-    .logo {
-      width: clamp(190px, 34vw, 240px);
-      height: clamp(190px, 34vw, 240px);
-      display: block;
-      user-select: none;
-      -webkit-user-drag: none;
-    }
-
-    .logo-shadow {
-      position: absolute;
-      bottom: 19%;
-      width: 32%;
-      height: 11px;
-      border-radius: 50%;
-      background: radial-gradient(closest-side, var(--shadow), transparent 72%);
-      pointer-events: none;
-      opacity: 0.55;
-    }
-
-    h1 {
-      font-size: clamp(1.9rem, 4vw, 2.25rem);
-      font-weight: 600;
-      letter-spacing: -0.03em;
-      color: var(--text);
-    }
-
-    .tagline {
-      font-size: 1rem;
-      color: var(--muted);
-      font-weight: 400;
-      line-height: 1.55;
-      max-width: 42ch;
-    }
-
-    .status-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.55rem;
-      padding: 0.4rem 0.95rem;
-      border: 1px solid var(--border);
-      border-radius: 9999px;
-      font-size: 0.86rem;
-      color: var(--muted);
-      margin-top: 0.15rem;
-    }
-
-    /* Clean static emerald point before Building... */
-    .status-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background-color: #10b981;
-      flex-shrink: 0;
-    }
-
-    .github-link {
-      margin-top: 0.55rem;
-      font-size: 0.9rem;
-      color: var(--muted);
-      text-decoration: none;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 2px;
-      transition: color 0.15s ease, border-color 0.15s ease;
-    }
-
-    .github-link:hover,
-    .github-link:focus-visible {
-      color: var(--text);
-      border-color: var(--text);
-    }
-
-    /* Tactile hover interaction only when user has no reduced-motion preference */
-    @media (prefers-reduced-motion: no-preference) {
-      .logo-tilt {
-        transition: transform 0.25s ease-out;
-        will-change: transform;
-      }
-
-      .logo-link {
-        transition: scale 0.65s ease-out;
-        transition-timing-function: var(--spring-easing);
-      }
-
-      .logo-link:hover,
-      .logo-link:focus-visible {
-        scale: 1.06;
-      }
-
-      .logo-link:active {
-        scale: 0.97;
-      }
-    }
-  </style>
+  <meta name="theme-color" content="#ffffff">
+  <title>ArchSys Solvers | Computer Architecture &amp; Scientific Computing</title>
+  <meta name="description"
+    content="Explore public engineering activity, architecture-aware scientific solvers, repositories and people at archsys-solvers.">
+  <link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap">
+  <link rel="preload" href="data/activity.json" as="fetch" crossorigin="anonymous">
+  <link rel="stylesheet" href="assets/activity.css?v=16">
+  <link rel="stylesheet" href="assets/feed.css?v=16">
+  <link rel="stylesheet" href="assets/organization.css?v=16">
+  <script defer src="assets/hub.js?v=16"></script>
+  <script defer src="assets/organization.js?v=16"></script>
+  <script defer src="assets/activity.js?v=16"></script>
 </head>
+
 <body>
-  <main class="container">
-    <div class="logo-stage" id="logoStage">
-      <svg class="math-circle" viewBox="0 0 440 440" aria-hidden="true">
-        <!-- Primary unit-circle polar coordinate frame -->
-        <g>
-          <circle cx="220" cy="220" r="166" fill="none" stroke="currentColor" stroke-width="1.25" stroke-opacity="0.46"/>
-          <line x1="368.00" y1="220.00" x2="394.00" y2="220.00" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.80"/>
-          <line x1="376.48" y1="178.07" x2="383.24" y2="176.26" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="360.30" y1="139.00" x2="366.36" y2="135.50" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="331.72" y1="108.28" x2="341.62" y2="98.38" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.58"/>
-          <line x1="301.00" y1="79.70" x2="304.50" y2="73.64" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="261.93" y1="63.52" x2="263.74" y2="56.76" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="220.00" y1="72.00" x2="220.00" y2="46.00" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.80"/>
-          <line x1="178.07" y1="63.52" x2="176.26" y2="56.76" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="139.00" y1="79.70" x2="135.50" y2="73.64" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="108.28" y1="108.28" x2="98.38" y2="98.38" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.58"/>
-          <line x1="79.70" y1="139.00" x2="73.64" y2="135.50" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="63.52" y1="178.07" x2="56.76" y2="176.26" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="72.00" y1="220.00" x2="46.00" y2="220.00" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.80"/>
-          <line x1="63.52" y1="261.93" x2="56.76" y2="263.74" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="79.70" y1="301.00" x2="73.64" y2="304.50" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="108.28" y1="331.72" x2="98.38" y2="341.62" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.58"/>
-          <line x1="139.00" y1="360.30" x2="135.50" y2="366.36" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="178.07" y1="376.48" x2="176.26" y2="383.24" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="220.00" y1="368.00" x2="220.00" y2="394.00" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.80"/>
-          <line x1="261.93" y1="376.48" x2="263.74" y2="383.24" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="301.00" y1="360.30" x2="304.50" y2="366.36" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="331.72" y1="331.72" x2="341.62" y2="341.62" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.58"/>
-          <line x1="360.30" y1="301.00" x2="366.36" y2="304.50" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <line x1="376.48" y1="261.93" x2="383.24" y2="263.74" stroke="currentColor" stroke-width="0.9" stroke-opacity="0.34"/>
-          <text x="414.00" y="224.50" text-anchor="middle" class="math-label-major">0</text>
-          <text x="357.18" y="86.32" text-anchor="middle" class="math-label-minor">&pi;/4</text>
-          <text x="220.00" y="32.50" text-anchor="middle" class="math-label-major">&pi;/2</text>
-          <text x="80.70" y="84.20" text-anchor="middle" class="math-label-minor">3&pi;/4</text>
-          <text x="26.00" y="224.50" text-anchor="middle" class="math-label-major">&pi;</text>
-          <text x="80.70" y="362.80" text-anchor="middle" class="math-label-minor">5&pi;/4</text>
-          <text x="220.00" y="419.50" text-anchor="middle" class="math-label-major">3&pi;/2</text>
-          <text x="359.30" y="362.80" text-anchor="middle" class="math-label-minor">7&pi;/4</text>
-        </g>
-
-        <!-- Inner dashed polar grid & phase arcs -->
-        <g>
-          <circle cx="220" cy="220" r="148" fill="none" stroke="currentColor" stroke-width="1.05" stroke-dasharray="3.5 5.5" stroke-opacity="0.42"/>
-          <path d="M 364.77 189.23 A 148.00 148.00 0 0 0 275.44 82.78" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.72"/>
-          <path d="M 75.23 250.77 A 148.00 148.00 0 0 0 164.56 357.22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-opacity="0.72"/>
-          <!-- Unit-circle phase marker at pi/4 -->
-          <line x1="313.34" y1="126.66" x2="337.38" y2="102.62" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.55"/>
-          <circle cx="337.38" cy="102.62" r="6.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-opacity="0.42"/>
-          <circle cx="337.38" cy="102.62" r="3.1" fill="currentColor" fill-opacity="0.88"/>
-        </g>
-
-        <!-- Inner concentric polar ring with 4 orthogonal harmonic nodes -->
-        <g>
-          <circle cx="220" cy="220" r="132" fill="none" stroke="currentColor" stroke-width="0.95" stroke-opacity="0.25"/>
-          <circle cx="352.00" cy="220.00" r="2.6" fill="currentColor" fill-opacity="0.65"/>
-          <circle cx="220.00" cy="88.00" r="2.6" fill="currentColor" fill-opacity="0.65"/>
-          <circle cx="88.00" cy="220.00" r="2.6" fill="currentColor" fill-opacity="0.65"/>
-          <circle cx="220.00" cy="352.00" r="2.6" fill="currentColor" fill-opacity="0.65"/>
-        </g>
-      </svg>
-
-      <div class="logo-tilt" id="logoTilt">
-        <a href="https://github.com/archsys-solvers" class="logo-link" title="archsys-solvers on GitHub">
-          <img src="logo.svg" alt="archsys-solvers logo" class="logo" width="240" height="240">
-        </a>
+  <svg class="symbol-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="icon-stream" viewBox="0 0 24 24">
+      <g transform="rotate(-28 12 12)">
+        <ellipse cx="12" cy="12" rx="9" ry="4.8" />
+        <ellipse cx="12" cy="12" rx="6.4" ry="4.8" />
+        <ellipse cx="12" cy="12" rx="3.4" ry="4.8" />
+        <path d="M3 12h18" />
+      </g>
+    </symbol>
+    <symbol id="icon-git" viewBox="0 0 24 24">
+      <path
+        d="M9 19c-4.3 1.3-4.3-2-6-2.5M16 22v-3.8c0-1.1-.4-1.9-.9-2.4 3-.4 6.1-1.5 6.1-6.9a5.3 5.3 0 0 0-1.4-3.7c.2-.5.6-1.9-.2-3.7 0 0-1.1-.4-3.9 1.4a13.2 13.2 0 0 0-7.1 0C5.9 1.1 4.7 1.5 4.7 1.5c-.7 1.8-.4 3.2-.2 3.7a5.3 5.3 0 0 0-1.4 3.7c0 5.4 3.2 6.5 6.2 6.9-.5.5-.9 1.3-.9 2.4V22" />
+    </symbol>
+    <symbol id="icon-activity" viewBox="0 0 24 24">
+      <path d="M2 12h5l3-8 4.2 16 2.8-8h5" />
+    </symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24">
+      <path
+        d="M3 4.5h6.1a3 3 0 0 1 2.9 2.2 3 3 0 0 1 2.9-2.2H21v14.8h-6a4.1 4.1 0 0 0-3 1.2 4.1 4.1 0 0 0-3-1.2H3zM12 7v13" />
+    </symbol>
+    <symbol id="icon-repo" viewBox="0 0 24 24">
+      <path d="M5 18.6V5a2 2 0 0 1 2-2h12v18H7.5a2.5 2.5 0 0 1 0-5H19" />
+      <path d="M9 7h6" />
+    </symbol>
+    <symbol id="icon-commit" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M2 12h6m8 0h6" />
+    </symbol>
+    <symbol id="icon-pr" viewBox="0 0 24 24">
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <circle cx="18" cy="19" r="2" />
+      <path d="M6 7v10m12 0v-6a6 6 0 0 0-6-6h-1m3-3-3 3 3 3" />
+    </symbol>
+    <symbol id="icon-issue" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+    </symbol>
+    <symbol id="icon-sync" viewBox="0 0 24 24">
+      <path d="M20 8a8.5 8.5 0 0 0-14-3L3 8m0-5v5h5M4 16a8.5 8.5 0 0 0 14 3l3-3m0 5v-5h-5" />
+    </symbol>
+    <symbol id="icon-calendar" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M7 3v4m10-4v4M3 10h18" />
+    </symbol>
+    <symbol id="icon-mesh" viewBox="0 0 24 24">
+      <path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8M7.5 5.5l9 5v8" />
+    </symbol>
+    <symbol id="icon-star" viewBox="0 0 24 24">
+      <path d="m12 2.8 2.8 5.9 6.5.9-4.7 4.5 1.1 6.5-5.7-3.1-5.7 3.1 1.1-6.5L2.7 9.6l6.5-.9z" />
+    </symbol>
+    <symbol id="icon-fork" viewBox="0 0 24 24">
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="18" cy="5" r="2" />
+      <circle cx="12" cy="19" r="2" />
+      <path d="M6 7v2c0 3 6 2 6 6v2m6-10v2c0 3-6 2-6 6" />
+    </symbol>
+    <symbol id="icon-eye" viewBox="0 0 24 24">
+      <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="2.5" />
+    </symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 6v6l4 2" />
+    </symbol>
+    <symbol id="icon-users" viewBox="0 0 24 24">
+      <circle cx="9" cy="7.5" r="3.5" />
+      <path d="M2.5 19.5a6.5 6.5 0 0 1 13 0" />
+      <circle cx="17" cy="8.5" r="2.6" />
+      <path d="M16.5 14.2a5.2 5.2 0 0 1 5 5.3" />
+    </symbol>
+    <symbol id="icon-followers" viewBox="0 0 24 24">
+      <circle cx="10" cy="8" r="3.8" />
+      <path d="M3 20a7 7 0 0 1 14 0" />
+      <path d="M19 8v6m-3-3h6" />
+    </symbol>
+    <symbol id="icon-mail" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m4 6 8 7 8-7" />
+    </symbol>
+    <symbol id="icon-up" viewBox="0 0 24 24">
+      <path d="M12 19V5m-6 6 6-6 6 6" />
+    </symbol>
+  </svg>
+  <a class="skip-link" href="#overview">Skip to organization overview</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" aria-label="archsys-solvers home" href="#top"><span class="brand-mark" aria-hidden="true"><img
+            src="assets/logo-mark.svg" alt="" width="28" height="28"
+            decoding="async"></span><span>archsys-solvers</span></a>
+      <nav class="section-nav" aria-label="Sections">
+        <a href="#overview" aria-current="location">Overview</a>
+        <a href="#activity">Activity</a>
+        <a href="#repositories">Repositories</a>
+        <a href="#people">People</a>
+      </nav>
+      <a class="button github" href="https://github.com/archsys-solvers"><svg class="icon" aria-hidden="true">
+          <use href="#icon-git" />
+        </svg>GitHub</a>
+    </div>
+  </header>
+  <main id="top">
+    <div class="hero-band">
+      <div class="wrap hero-row">
+        <div class="hero-copy">
+          <div class="org-heading-row">
+            <h1>ArchSys Solvers</h1>
+            <a class="org-handle" href="https://github.com/archsys-solvers">@archsys-solvers</a>
+          </div>
+          <p id="org-description" class="hero-intro">Computer architecture systems, cache-aware computing, and
+            high-performance scientific solvers.</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#activity"><svg class="icon" aria-hidden="true">
+                <use href="#icon-activity" />
+              </svg>Explore activity</a>
+            <a class="button" href="https://archsys-solvers.github.io/data-oriented-solver/"><svg class="icon"
+                aria-hidden="true">
+                <use href="#icon-book" />
+              </svg>Documentation</a>
+          </div>
+        </div>
+        <div class="hero-logo-stage" id="logoStage"
+          aria-label="3D computational vortex mesh inside an animated polar unit circle">
+          <div class="polar-open-stage">
+            <svg class="math-circle" viewBox="0 0 440 440" aria-hidden="true">
+              <g fill="none" stroke="currentColor" opacity="0.38" stroke-width="1.1" stroke-dasharray="3.5 5">
+                <path d="M44 220h352M220 44v352" />
+              </g>
+              <g class="math-ring-base">
+                <circle cx="220" cy="220" r="166" fill="none" stroke="currentColor" stroke-width="1.45"
+                  stroke-opacity="0.72" />
+                <line x1="368.00" y1="220.00" x2="394.00" y2="220.00" stroke="currentColor" stroke-width="1.75"
+                  stroke-opacity="0.90" />
+                <line x1="376.48" y1="178.07" x2="383.24" y2="176.26" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="360.30" y1="139.00" x2="366.36" y2="135.50" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="331.72" y1="108.28" x2="341.62" y2="98.38" stroke="currentColor" stroke-width="1.45"
+                  stroke-opacity="0.76" />
+                <line x1="301.00" y1="79.70" x2="304.50" y2="73.64" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="261.93" y1="63.52" x2="263.74" y2="56.76" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="220.00" y1="72.00" x2="220.00" y2="46.00" stroke="currentColor" stroke-width="1.75"
+                  stroke-opacity="0.90" />
+                <line x1="178.07" y1="63.52" x2="176.26" y2="56.76" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="139.00" y1="79.70" x2="135.50" y2="73.64" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="108.28" y1="108.28" x2="98.38" y2="98.38" stroke="currentColor" stroke-width="1.45"
+                  stroke-opacity="0.76" />
+                <line x1="79.70" y1="139.00" x2="73.64" y2="135.50" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="63.52" y1="178.07" x2="56.76" y2="176.26" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="72.00" y1="220.00" x2="46.00" y2="220.00" stroke="currentColor" stroke-width="1.75"
+                  stroke-opacity="0.90" />
+                <line x1="63.52" y1="261.93" x2="56.76" y2="263.74" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="79.70" y1="301.00" x2="73.64" y2="304.50" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="108.28" y1="331.72" x2="98.38" y2="341.62" stroke="currentColor" stroke-width="1.45"
+                  stroke-opacity="0.76" />
+                <line x1="139.00" y1="360.30" x2="135.50" y2="366.36" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="178.07" y1="376.48" x2="176.26" y2="383.24" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="220.00" y1="368.00" x2="220.00" y2="394.00" stroke="currentColor" stroke-width="1.75"
+                  stroke-opacity="0.90" />
+                <line x1="261.93" y1="376.48" x2="263.74" y2="383.24" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="301.00" y1="360.30" x2="304.50" y2="366.36" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="331.72" y1="331.72" x2="341.62" y2="341.62" stroke="currentColor" stroke-width="1.45"
+                  stroke-opacity="0.76" />
+                <line x1="360.30" y1="301.00" x2="366.36" y2="304.50" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <line x1="376.48" y1="261.93" x2="383.24" y2="263.74" stroke="currentColor" stroke-width="1.15"
+                  stroke-opacity="0.52" />
+                <text x="414.00" y="224.50" text-anchor="middle" class="math-label-major">0 </text>
+                <text x="357.18" y="86.32" text-anchor="middle" class="math-label-minor">&pi;/4 </text>
+                <text x="220.00" y="32.50" text-anchor="middle" class="math-label-major">&pi;/2 </text>
+                <text x="80.70" y="84.20" text-anchor="middle" class="math-label-minor">3&pi;/4 </text>
+                <text x="26.00" y="224.50" text-anchor="middle" class="math-label-major">&pi; </text>
+                <text x="80.70" y="362.80" text-anchor="middle" class="math-label-minor">5&pi;/4 </text>
+                <text x="220.00" y="419.50" text-anchor="middle" class="math-label-major">3&pi;/2 </text>
+                <text x="359.30" y="362.80" text-anchor="middle" class="math-label-minor">7&pi;/4</text>
+              </g>
+              <g class="polar-orbit-cw">
+                <circle cx="220" cy="220" r="148" fill="none" stroke="currentColor" stroke-width="1.25"
+                  stroke-dasharray="4 5.5" stroke-opacity="0.58" />
+                <path d="M 364.77 189.23 A 148.00 148.00 0 0 0 275.44 82.78" fill="none" stroke="#2055c5"
+                  stroke-width="2.3" stroke-linecap="round" stroke-opacity="0.9" />
+                <path d="M 75.23 250.77 A 148.00 148.00 0 0 0 164.56 357.22" fill="none" stroke="#2055c5"
+                  stroke-width="2.3" stroke-linecap="round" stroke-opacity="0.9" />
+                <line x1="313.34" y1="126.66" x2="337.38" y2="102.62" stroke="#2055c5" stroke-width="1.5"
+                  stroke-opacity="0.82" />
+                <circle cx="337.38" cy="102.62" r="7" fill="none" stroke="#2055c5" stroke-width="1.35"
+                  stroke-opacity="0.65" />
+                <circle cx="337.38" cy="102.62" r="3.3" fill="#2055c5" />
+              </g>
+              <g class="polar-orbit-ccw">
+                <circle cx="220" cy="220" r="132" fill="none" stroke="#16803c" stroke-width="1.15"
+                  stroke-dasharray="2.5 5" stroke-opacity="0.45" />
+                <circle cx="352.00" cy="220.00" r="3.1" fill="#16803c" fill-opacity="0.82" />
+                <circle cx="220.00" cy="88.00" r="3.1" fill="#2055c5" fill-opacity="0.82" />
+                <circle cx="88.00" cy="220.00" r="3.1" fill="#16803c" fill-opacity="0.82" />
+                <circle cx="220.00" cy="352.00" r="3.1" fill="#2055c5" fill-opacity="0.82" />
+              </g>
+            </svg>
+            <div class="hero-logo-float">
+              <div class="logo-tilt" id="logoTilt">
+                <img src="logo.svg" alt="ArchSys Solvers 3D computational vortex mesh" width="160" height="160"
+                  fetchpriority="high">
+              </div>
+            </div>
+          </div>
+          <span class="hero-logo-shadow" aria-hidden="true"></span>
+        </div>
       </div>
-      <div class="logo-shadow" aria-hidden="true"></div>
     </div>
-
-    <h1>archsys-solvers</h1>
-    <p class="tagline">High-Performance Architecture-Aware Numerical Solvers in C++17</p>
-
-    <div class="status-badge">
-      <span class="status-dot" aria-hidden="true"></span>
-      Building...
+    <noscript>
+      <p class="wrap">Enable JavaScript to explore this dashboard, or <a
+          href="https://github.com/archsys-solvers">browse the organization on GitHub</a>.</p>
+    </noscript>
+    <div class="wrap content">
+      <section id="overview" class="section reveal-section" aria-labelledby="overview-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="overview-heading">Activity overview</h2>
+          </div>
+          <div class="sync-controls"><span role="status" id="sync-status">Loading snapshot</span><button class="button"
+              id="sync-now" type="button"><svg class="icon" aria-hidden="true">
+                <use href="#icon-sync" />
+              </svg>Sync now</button></div>
+        </div>
+        <dl class="stats" id="stats-grid" aria-label="Organization totals">
+          <div class="stat stat-repos">
+            <dt><span class="stat-icon"><svg class="icon" aria-hidden="true">
+                  <use href="#icon-repo" />
+                </svg></span>Repositories</dt>
+            <dd><span class="stat-value" id="kpi-repos">...</span><span class="stat-rule"
+                aria-hidden="true"></span><span class="stat-detail" id="detail-repos"></span></dd>
+          </div>
+          <div class="stat stat-commits">
+            <dt><span class="stat-icon"><svg class="icon" aria-hidden="true">
+                  <use href="#icon-commit" />
+                </svg></span>Commits</dt>
+            <dd><span class="stat-value" id="kpi-commits">...</span><span class="stat-rule"
+                aria-hidden="true"></span><span class="stat-detail" id="detail-commits"></span></dd>
+          </div>
+          <div class="stat stat-prs">
+            <dt><span class="stat-icon"><svg class="icon" aria-hidden="true">
+                  <use href="#icon-pr" />
+                </svg></span>Pull requests</dt>
+            <dd><span class="stat-value" id="kpi-prs">...</span><span class="stat-rule" aria-hidden="true"></span><span
+                class="stat-detail" id="detail-prs"></span></dd>
+          </div>
+          <div class="stat stat-issues">
+            <dt><span class="stat-icon"><svg class="icon" aria-hidden="true">
+                  <use href="#icon-issue" />
+                </svg></span>Issues</dt>
+            <dd><span class="stat-value" id="kpi-issues">...</span><span class="stat-rule"
+                aria-hidden="true"></span><span class="stat-detail" id="detail-issues"></span></dd>
+          </div>
+          <div class="stat stat-members">
+            <dt><span class="stat-icon"><svg class="icon" aria-hidden="true">
+                  <use href="#icon-users" />
+                </svg></span>Members</dt>
+            <dd><span class="stat-value" id="kpi-members">...</span><span class="stat-rule"
+                aria-hidden="true"></span><span class="stat-detail" id="detail-members"></span></dd>
+          </div>
+          <div class="stat stat-followers">
+            <dt><span class="stat-icon"><svg class="icon" aria-hidden="true">
+                  <use href="#icon-followers" />
+                </svg></span>Followers</dt>
+            <dd><span class="stat-value" id="kpi-followers">...</span><span class="stat-rule"
+                aria-hidden="true"></span><span class="stat-detail" id="detail-followers"></span></dd>
+          </div>
+        </dl>
+        <div class="contribution-panel" id="contribution-panel">
+          <div class="panel-heading">
+            <div class="panel-title-group">
+              <h3>Contribution activity</h3>
+              <div class="calendar-kpis" id="calendar-kpis" aria-live="polite"></div>
+            </div>
+            <div class="panel-controls">
+              <button class="replay-btn" id="calendar-replay" type="button"
+                aria-label="Replay contribution activity animation"><svg class="icon" aria-hidden="true">
+                  <use href="#icon-sync" />
+                </svg>Replay</button>
+              <span class="period"><svg class="icon" aria-hidden="true">
+                  <use href="#icon-calendar" />
+                </svg>Past 53 weeks</span>
+            </div>
+          </div>
+          <div id="contribution-calendar"></div>
+        </div>
+        <div id="organization-breakdown"></div>
+      </section>
+      <section id="activity" class="section reveal-section" aria-labelledby="activity-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="activity-heading">Activity timeline</h2>
+          </div>
+        </div>
+        <div id="activity-feed"></div>
+      </section>
+      <section id="repositories" class="section reveal-section" aria-labelledby="repository-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="repository-heading">Repositories</h2>
+          </div>
+          <a class="text-link" href="https://github.com/orgs/archsys-solvers/repositories"><svg class="icon"
+              aria-hidden="true">
+              <use href="#icon-git" />
+            </svg>Browse on GitHub</a>
+        </div>
+        <div id="repository-grid"></div>
+      </section>
+      <section id="people" class="section reveal-section" aria-labelledby="community-heading">
+        <div class="section-head">
+          <div>
+            <h2 id="community-heading">People &amp; community</h2>
+          </div>
+        </div>
+        <div id="community-directory"></div>
+      </section>
     </div>
-
-    <a href="https://github.com/archsys-solvers" class="github-link">github.com/archsys-solvers</a>
   </main>
-
-  <script>
-    (function () {
-      const stage = document.getElementById('logoStage');
-      const tilt = document.getElementById('logoTilt');
-      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-      let rafId = null;
-
-      stage.addEventListener('pointermove', function (e) {
-        if (reducedMotion.matches || e.pointerType !== 'mouse') return;
-        const rect = stage.getBoundingClientRect();
-        const nx = (e.clientX - rect.left) / rect.width - 0.5;
-        const ny = (e.clientY - rect.top) / rect.height - 0.5;
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(function () {
-          tilt.style.setProperty('--rx', (-ny * 14).toFixed(2) + 'deg');
-          tilt.style.setProperty('--ry', (nx * 14).toFixed(2) + 'deg');
-        });
-      });
-
-      stage.addEventListener('pointerleave', function () {
-        if (rafId) cancelAnimationFrame(rafId);
-        tilt.style.setProperty('--rx', '0deg');
-        tilt.style.setProperty('--ry', '0deg');
-      });
-    })();
-  </script>
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <div class="foot-id">
+        <span class="brand-mark foot-mark" aria-hidden="true"><img src="assets/logo-mark.svg" alt="" width="28"
+            height="28" loading="lazy" decoding="async"></span>
+        <div>
+          <div class="foot-title-row">
+            <a id="org-name" class="foot-name" href="https://github.com/archsys-solvers">ArchSys Solvers</a>
+            <span class="foot-handle">@archsys-solvers</span>
+          </div>
+          <p id="org-date">Established November 2026</p>
+        </div>
+      </div>
+      <div class="foot-links">
+        <a class="foot-pill" href="https://github.com/archsys-solvers"><svg class="icon" aria-hidden="true">
+            <use href="#icon-git" />
+          </svg>GitHub</a>
+        <a class="foot-pill" href="mailto:ahmed.ezzouine@um5r.ac.ma"><svg class="icon" aria-hidden="true">
+            <use href="#icon-mail" />
+          </svg>Contact</a>
+        <a class="foot-pill foot-top" href="#top"><svg class="icon" aria-hidden="true">
+            <use href="#icon-up" />
+          </svg>Back to top</a>
+      </div>
+    </div>
+  </footer>
 </body>
+
 </html>
