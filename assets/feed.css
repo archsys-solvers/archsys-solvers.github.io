@@ -15,22 +15,23 @@
 .telemetry-guide-v { stroke: #eff2f5; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .telemetry-guide-month { stroke: #dfe5ec; stroke-width: 1; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
 .telemetry-baseline { stroke: #cfd6df; stroke-width: 1.1; vector-effect: non-scaling-stroke; }
-.telemetry-area { fill: url(#telemetry-cobalt-fill); }
-.telemetry-line { fill: none; stroke: #2055c5; stroke-width: 2.05; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.telemetry-peak-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: #ffffff; border: 1.8px solid #1d4ed8; transform: translate(-50%, -50%); pointer-events: none; }
-.telemetry-end-dot { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: #2055c5; border: 1.5px solid #ffffff; transform: translate(-50%, -50%); pointer-events: none; }
+.telemetry-area { fill: url(#telemetry-emerald-fill); }
+.telemetry-line { fill: none; stroke: #1e7e43; stroke-width: 2.05; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.telemetry-peak-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: #ffffff; border: 1.8px solid #176636; transform: translate(-50%, -50%); pointer-events: none; }
+.telemetry-end-dot { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: #1e7e43; border: 1.5px solid #ffffff; transform: translate(-50%, -50%); pointer-events: none; }
 .telemetry-bars { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(var(--cols, 90), minmax(0, 1fr)); grid-template-rows: 100%; gap: 2px; height: 100%; align-items: stretch; padding-bottom: 4px; }
 .telemetry-slot { position: relative; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-end; justify-content: center; outline-offset: 1px; }
-.telemetry-slot::before { content: ''; position: absolute; inset: 0 calc(50% - .5px) 4px; background: rgb(32 85 197 / .25); opacity: 0; pointer-events: none; }
+.telemetry-slot::before { content: ''; position: absolute; inset: 0 calc(50% - .5px) 4px; background: rgb(30 126 67 / .24); opacity: 0; pointer-events: none; }
 .telemetry-slot:hover::before, .telemetry-slot[aria-pressed="true"]::before { opacity: 1; }
 .telemetry-bar, .calendar-legend i { background: var(--cell); }
-#contribution-calendar [data-level="0"] { --cell: #e2e8f0; }
-#contribution-calendar [data-level="1"] { --cell: #93c5fd; }
-#contribution-calendar [data-level="2"] { --cell: #60a5fa; }
-#contribution-calendar [data-level="3"] { --cell: #2563eb; }
-#contribution-calendar [data-level="4"] { --cell: #1d4ed8; }
-.telemetry-bar { display: block; width: 100%; max-width: 8px; height: var(--bar-h, 3px); border-radius: 999px 999px 1.5px 1.5px; transform-origin: bottom center; }
-.telemetry-slot:hover .telemetry-bar, .telemetry-slot[aria-pressed="true"] .telemetry-bar { filter: brightness(.85); box-shadow: 0 0 0 1.5px #1e3a5f; }
+#contribution-calendar [data-level="0"] { --cell: #e5eaef; }
+#contribution-calendar [data-level="1"] { --cell: #a5dfb7; }
+#contribution-calendar [data-level="2"] { --cell: #55be78; }
+#contribution-calendar [data-level="3"] { --cell: #269650; }
+#contribution-calendar [data-level="4"] { --cell: #176636; }
+.telemetry-bar { display: block; width: 100%; max-width: var(--bar-max, 9px); height: var(--bar-h, 3px); border-radius: 999px 999px 1.5px 1.5px; transform-origin: bottom center; }
+.telemetry-bars.is-wide-bars .telemetry-bar { border-radius: 5px 5px 2px 2px; }
+.telemetry-slot:hover .telemetry-bar, .telemetry-slot[aria-pressed="true"] .telemetry-bar { filter: brightness(.88); box-shadow: 0 0 0 1.5px #14532d; }
 .telemetry-axis { position: relative; height: 24px; margin: 3px 2px 0; font-family: var(--sans); font-variant-numeric: tabular-nums; }
 .telemetry-tick {
   position: absolute;
@@ -68,7 +69,7 @@
   color: var(--ink);
   font-weight: 500;
 }
-.telemetry-tick.is-edge-end::before { left: auto; right: 1px; transform: none; background: #2055c5; height: 5px; }
+.telemetry-tick.is-edge-end::before { left: auto; right: 1px; transform: none; background: #1e7e43; height: 5px; }
 .tick-today {
   font-style: normal;
   color: var(--muted);
@@ -98,7 +99,7 @@
   transform: translate(-50%, calc(-100% - 8px)) scale(.96);
 }
 .calendar-tooltip.is-visible { opacity: 1; transform: translate(-50%, calc(-100% - 10px)) scale(1); }
-.calendar-tooltip strong { color: var(--accent); font-weight: 700; }
+.calendar-tooltip strong { color: #176636; font-weight: 700; }
 .calendar-tooltip .tip-sep { color: #94a3b8; }
 .calendar-tooltip .tip-date { color: var(--muted); font-weight: 500; }
 .calendar-footer, .calendar-description, .calendar-legend { display: flex; flex-wrap: wrap; align-items: center; }

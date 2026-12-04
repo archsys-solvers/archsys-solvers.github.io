@@ -76,16 +76,21 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class GraphQLUnavailable(RuntimeError):
+    """A credential may have public REST access without GraphQL repository access."""
+
+
 class GitHub:
     def __init__(self, token):
         self.token = token
         self.opener = build_opener(NoRedirect())
 
-    def request(self, path, params=None, body=None):
+    def request(self, path, params=None, body=None, *, public=False):
         url = API + path + ("?" + urlencode(params) if params else "")
-        headers = {"Authorization": "Bearer " + self.token,
-                   "Accept": "application/vnd.github+json", "User-Agent": "archsys-public-activity",
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "archsys-public-activity",
                    "X-GitHub-Api-Version": "2022-11-28"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
         payload = json.dumps(body).encode() if body is not None else None
         if payload:
             headers["Content-Type"] = "application/json"
@@ -95,6 +100,8 @@ class GitHub:
                 with self.opener.open(req, timeout=60) as response:
                     return json.load(response), response.headers
             except HTTPError as exc:
+                if public and self.token and body is None and exc.code in (403, 404) and exc.headers.get("X-RateLimit-Remaining") != "0":
+                    return GitHub(None).request(path, params)
                 if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
                     raise
                 time.sleep(max(2 ** attempt, min(int(exc.headers.get("Retry-After", "0")), 60)))
@@ -103,21 +110,21 @@ class GitHub:
                     raise
                 time.sleep(2 ** attempt)
 
-    def get(self, path, params=None):
-        return self.request(path, params)[0]
+    def get(self, path, params=None, *, public=False):
+        return self.request(path, params, public=public)[0]
 
-    def pages(self, path, params=None):
+    def pages(self, path, params=None, *, public=False):
         result, page = [], 1
         while True:
-            data, headers = self.request(path, {**(params or {}), "per_page": 100, "page": page})
+            data, headers = self.request(path, {**(params or {}), "per_page": 100, "page": page}, public=public)
             result.extend(data)
             if 'rel="next"' not in headers.get("Link", ""):
                 return result
             page += 1
 
-    def optional(self, path, params=None, *, pages=False):
+    def optional(self, path, params=None, *, pages=False, public=False):
         try:
-            return (self.pages if pages else self.get)(path, params)
+            return (self.pages if pages else self.get)(path, params, public=public)
         except HTTPError as exc:
             if exc.code in (403, 404) and exc.headers.get("X-RateLimit-Remaining") != "0":
                 return None
@@ -128,13 +135,22 @@ class GitHub:
                  "repository(owner:$org,name:$repo){" + GUARD + " " + selection + "}}")
         args = dict(org=ORG, repo=repo["name"], after=None, **variables)
         while True:
-            result = self.request("/graphql", body={"query": query, "variables": args})[0]
+            try:
+                result = self.request("/graphql", body={"query": query, "variables": args})[0]
+            except HTTPError as exc:
+                if exc.code in (401, 403, 404) and exc.headers.get("X-RateLimit-Remaining") != "0":
+                    raise GraphQLUnavailable from exc
+                raise
             if result.get("errors"):
                 # Messages can contain privileged response values. Log only the error class.
                 types = {e.get("type", "query error") for e in result["errors"]}
+                if types <= {"NOT_FOUND", "FORBIDDEN", "INSUFFICIENT_SCOPES", "UNAUTHORIZED"}:
+                    raise GraphQLUnavailable
                 raise RuntimeError(f"GraphQL {repo['name']} {path}: {', '.join(sorted(types))}")
             node = result["data"]["repository"]
-            if (not node or node["isPrivate"] is not False or node["visibility"] != "PUBLIC"
+            if not node:
+                raise GraphQLUnavailable
+            if (node["isPrivate"] is not False or node["visibility"] != "PUBLIC"
                     or node["databaseId"] != repo["id"]
                     or node["nameWithOwner"].lower() != repo["full_name"].lower()):
                 raise RuntimeError("Repository visibility or identity changed. Retry the snapshot.")
@@ -164,7 +180,7 @@ def client():
         if token:
             api = GitHub(token)
             try:
-                api.get(f"/orgs/{ORG}")
+                api.get(f"/orgs/{ORG}", public=True)
             except HTTPError as exc:
                 if exc.code == 401:
                     continue
@@ -175,7 +191,7 @@ def client():
 
 
 def public_repos(api):
-    rows = api.pages(f"/orgs/{ORG}/repos", {"type": "public", "sort": "full_name"})
+    rows = api.pages(f"/orgs/{ORG}/repos", {"type": "public", "sort": "full_name"}, public=True)
     return [r for r in rows if r.get("private") is False and r.get("visibility") == "public"
             and r["owner"]["login"].lower() == ORG
             and r["full_name"].lower() == (ORG + "/" + r["name"]).lower()]
@@ -232,7 +248,7 @@ def pull_events(api, repo):
 
 
 def issue_events(api, repo, path):
-    for i in api.pages(path + "/issues", {"state": "all"}):
+    for i in api.pages(path + "/issues", {"state": "all"}, public=True):
         if "pull_request" in i:
             continue
         yield dict(type="issue", repo=repo["name"], title=clean(i["title"]), number=i["number"],
@@ -243,16 +259,19 @@ def issue_events(api, repo, path):
 
 
 def publication_events(api, repo, path):
-    for rel in api.pages(path + "/releases"):
+    for rel in api.pages(path + "/releases", public=True):
         if rel.get("draft") is False and rel["published_at"]:
             yield dict(type="release", repo=repo["name"], ref=clean(rel["tag_name"]),
                        title=clean(rel["name"] or rel["tag_name"]), date=rel["published_at"],
                        url=rel["html_url"], author=actor(rel["author"]))
-    for m in api.pages(path + "/milestones", {"state": "all"}):
+    for m in api.pages(path + "/milestones", {"state": "all"}, public=True):
         yield dict(type="milestone", repo=repo["name"], ref=f"#{m['number']}", number=m["number"],
                    title=clean(m["title"]), date=m["closed_at"] or m["created_at"], url=m["html_url"],
                    author=actor(m["creator"]), state=m["state"], created_at=m["created_at"],
                    updated_at=m["updated_at"], closed_at=m["closed_at"], due_on=m["due_on"])
+
+
+def tag_events(api, repo):
     selection = """
     refs(refPrefix:"refs/tags/",first:100,after:$after) { nodes { name target {
       ... on Tag { tagger { date user { LOGIN_FIELDS } } target { oid } }
@@ -272,10 +291,62 @@ def publication_events(api, repo, path):
                    url=url, author=actor(tagger.get("user") or (target.get("author") or {}).get("user")))
 
 
+def rest_commit(row):
+    commit = row["commit"]
+    return dict(oid=row["sha"], message=commit["message"], committedDate=commit["committer"]["date"],
+                url=row["html_url"], author={**(commit.get("author") or {}), "user": row.get("author")},
+                parents={"totalCount": len(row["parents"])}, additions=(row.get("stats") or {}).get("additions"),
+                deletions=(row.get("stats") or {}).get("deletions"), branches=[])
+
+
+def rest_history(api, repo, path):
+    branches = api.pages(path + "/branches", public=True)
+    branches.sort(key=lambda branch: (branch["name"] != repo["default_branch"], branch["name"]))
+    commits, histories = {}, {}
+    for branch in branches:
+        tip = branch["commit"]["sha"]
+        if tip not in histories:
+            rows = api.pages(path + "/commits", {"sha": tip}, public=True)
+            histories[tip] = [row["sha"] for row in rows]
+            for row in rows:
+                if row["sha"] not in commits:
+                    commits[row["sha"]] = rest_commit(row)
+        for sha in histories[tip]:
+            commits[sha]["branches"].append(clean(branch["name"]))
+    return commits
+
+
+def rest_pulls(api, repo, path):
+    for row in api.pages(path + "/pulls", {"state": "all"}, public=True):
+        detail = path + f"/pulls/{row['number']}"
+        p = api.get(detail, public=True)
+        head = p["head"].get("repo")
+        if head and (head.get("private") is not False or head.get("visibility", "public") != "public"):
+            continue
+        merged = p.get("merged_at")
+        yield dict(type="pr", repo=repo["name"], title=clean(p["title"]), number=p["number"],
+                   ref=f"#{p['number']}", url=p["html_url"], author=actor(p["user"]),
+                   state="merged" if merged else p["state"], date=merged or p["closed_at"] or p["created_at"],
+                   created_at=p["created_at"], updated_at=p["updated_at"], closed_at=p["closed_at"], merged_at=merged,
+                   merged_by=actor(p["merged_by"]) if p.get("merged_by") else None, head=clean(p["head"]["ref"]),
+                   base=clean(p["base"]["ref"]), reviews=len(api.pages(detail + "/reviews", public=True)),
+                   changed_files=p["changed_files"], additions=p["additions"], deletions=p["deletions"])
+
+
+def rest_tags(api, repo, path, commits):
+    for tag in api.pages(path + "/tags", public=True):
+        name = tag["name"]
+        sha = tag["commit"]["sha"]
+        commit = commits.get(sha) or rest_commit(api.get(path + "/commits/" + quote(sha, safe=""), public=True))
+        yield dict(type="tag", repo=repo["name"], ref=clean(name), title=clean(name), date=commit["committedDate"],
+                   date_kind="commit", url=repo["html_url"] + "/releases/tag/" + quote(name, safe=""),
+                   author=actor(commit["author"].get("user")))
+
+
 def docs_link(api, repo, path):
     if not repo["has_pages"]:
         return None
-    page = api.optional(path + "/pages")
+    page = api.optional(path + "/pages", public=True)
     if page is not None:
         return page["html_url"] if page.get("public") is True else None
     # A public Pages homepage supplied by the repository owner is also usable.
@@ -287,19 +358,33 @@ def collect_repo(api, repo):
     name = repo["name"]
     path = "/repos/" + ORG + "/" + quote(name, safe="")
     print(f"Reading public repository {name}", flush=True)
-    commits = branch_history(api, repo)
-    pulls = list(pull_events(api, repo))
+    detail = api.get(path, public=True)
+    if (detail.get("private") is not False or detail.get("visibility") != "public"
+            or detail["id"] != repo["id"] or detail["full_name"].lower() != repo["full_name"].lower()):
+        raise RuntimeError("Repository identity changed before metadata collection.")
+    try:
+        commits = branch_history(api, detail)
+        pulls = list(pull_events(api, detail))
+        tags = list(tag_events(api, detail))
+    except GraphQLUnavailable:
+        print(f"Using public REST for {name} because GraphQL access is unavailable.", flush=True)
+        commits = rest_history(api, detail, path)
+        pulls = list(rest_pulls(api, detail, path))
+        tags = list(rest_tags(api, detail, path, commits))
     issues = list(issue_events(api, repo, path))
     publications = list(publication_events(api, repo, path))
     releases = [e for e in publications if e["type"] == "release"]
-    tags = [e for e in publications if e["type"] == "tag"]
 
     def latest(rows):
         if rows:
             e = max(rows, key=lambda row: row["date"])
             return {"name": e["title"], "url": e["url"], "date": e["date"], "type": e["type"]}
 
-    runs = api.optional(path + "/actions/runs", {"per_page": 1})
+    def line_total(field):
+        quantities = [c[field] for c in commits.values()]
+        return sum(quantities) if all(q is not None for q in quantities) else None
+
+    runs = api.optional(path + "/actions/runs", {"per_page": 1}, public=True)
     ci = None
     ci_status = "available" if runs is not None else "unavailable"
     if runs and runs["workflow_runs"]:
@@ -310,39 +395,38 @@ def collect_repo(api, repo):
             ci = {"name": clean(run["name"]), "status": run["conclusion"] or run["status"], "url": run["html_url"]}
         else:
             ci_status = "unavailable"
-    detail = api.get(path)
-    if (detail.get("private") is not False or detail.get("visibility") != "public"
-            or detail["id"] != repo["id"] or detail["full_name"].lower() != repo["full_name"].lower()):
-        raise RuntimeError("Repository identity changed before metadata collection completed.")
     licence = detail.get("license") or {}
     raw_desc = clean(detail.get("description"))
     if not raw_desc or raw_desc.lower().startswith("dsc of "):
         raw_desc = REPO_DESCRIPTIONS.get(name, raw_desc)
     metadata = dict(id=detail["id"], name=name, url=repo["html_url"], description=raw_desc,
                     created_at=detail["created_at"],
-                    languages=api.get(path + "/languages"), topics=[clean(t) for t in detail["topics"]],
+                    languages=api.get(path + "/languages", public=True), topics=[clean(t) for t in detail["topics"]],
                     license=licence.get("spdx_id") if licence.get("spdx_id") != "NOASSERTION" else licence.get("name"),
                     default_branch=clean(detail["default_branch"]), stars=detail["stargazers_count"],
                     forks=detail["forks_count"], watchers=detail["subscribers_count"], issues=len(issues),
                     open_issues=sum(i["state"] == "open" for i in issues), prs=len(pulls),
                     open_prs=sum(p["state"] == "open" for p in pulls), merges=sum(p["state"] == "merged" for p in pulls),
-                    commits=len(commits), additions=sum(c["additions"] for c in commits.values()),
-                    deletions=sum(c["deletions"] for c in commits.values()), pushed_at=detail["pushed_at"],
+                    commits=len(commits), additions=line_total("additions"),
+                    deletions=line_total("deletions"), pushed_at=detail["pushed_at"],
                     archived=detail["archived"], fork=detail["fork"], docs_url=docs_link(api, repo, path), ci=ci, ci_status=ci_status,
                     latest_release=latest(releases) or latest(tags), latest_tag=latest(tags))
     outside = api.optional(path + "/collaborators", {"affiliation": "outside"}, pages=True)
-    return metadata, commits, pulls + issues + publications, outside
+    return metadata, commits, pulls + issues + publications + tags, outside
 
 
 def members(api):
-    rows = api.optional(f"/orgs/{ORG}/members", {"role": "all"}, pages=True)
-    admins = api.optional(f"/orgs/{ORG}/members", {"role": "admin"}, pages=True)
     viewer = api.optional(f"/user/memberships/orgs/{ORG}")
-    access = "available" if viewer and viewer.get("state") == "active" and rows is not None else "public"
+    rows, admins, access = None, None, "public"
+    if viewer and viewer.get("state") == "active":
+        rows = api.optional(f"/orgs/{ORG}/members", {"role": "all"}, pages=True)
+        admins = api.optional(f"/orgs/{ORG}/members", {"role": "admin"}, pages=True) if rows is not None else None
+        if rows is not None:
+            access = "available" if admins is not None else "partial"
     if rows is None:
-        rows = api.pages(f"/orgs/{ORG}/public_members")
+        rows = api.pages(f"/orgs/{ORG}/public_members", public=True)
     owners = {u["login"].lower() for u in admins or []} | {OWNER}
-    return [{**actor(u), "role": "Owner" if u["login"].lower() in owners else "Member"} for u in rows], access
+    return [{**actor(u), "role": "Owner" if u["login"].lower() in owners else ("Member" if admins is not None else None)} for u in rows], access
 
 
 def identity_maps(results, public_people):
@@ -397,7 +481,7 @@ def normalize_bio(raw_bio):
 def user_location(api, login, cache):
     key = (login or "").lower()
     if not key or key not in cache:
-        detail = api.optional("/users/" + quote(login, safe="")) if login else None
+        detail = api.optional("/users/" + quote(login, safe=""), public=True) if login else None
         cache[key] = detail or {}
     loc = clean((cache[key].get("location") or "").strip())
     return loc or None
@@ -407,9 +491,9 @@ def collect(api):
     now = datetime.now(timezone.utc)
     last_day = calendar.monthrange(now.year - 1, now.month)[1]
     since = iso(now.replace(year=now.year - 1, day=min(now.day, last_day)))
-    org = api.get(f"/orgs/{ORG}")
+    org = api.get(f"/orgs/{ORG}", public=True)
     registered = public_repos(api)
-    found = api.get(f"/users/{OWNER}")
+    found = api.get(f"/users/{OWNER}", public=True)
     user_cache = {OWNER: found}
     founder = dict(actor(found), name="Ahmed EZ-ZOUINE", role="Founder & Organization Owner",
                    bio=FOUNDER_BIO, location=user_location(api, OWNER, user_cache),
@@ -420,7 +504,7 @@ def collect(api):
     for p in people:
         p["location"] = user_location(api, p["login"], user_cache)
     followers = [{**actor(u), "location": user_location(api, u["login"], user_cache)}
-                 for u in api.pages(f"/users/{ORG}/followers")]
+                 for u in api.pages(f"/users/{ORG}/followers", public=True)]
     results = [collect_repo(api, repo) for repo in registered]
     # Recheck visibility after collection and before serialization, using immutable IDs.
     allowed = {(r["id"], r["full_name"].lower()) for r in public_repos(api)}

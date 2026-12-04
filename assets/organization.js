@@ -428,7 +428,7 @@
       public: 'Showing publicly visible accounts.'
     };
     const rows = people.map(person => {
-      const roleText = group === 'members' ? (person.role || 'Member') : (group === 'followers' ? null : 'Collaborator');
+      const roleText = group === 'members' ? person.role : (group === 'followers' ? null : 'Collaborator');
       const topRow = el('span', 'org-person-top',
         el('span', 'org-person-handle', person.login),
         roleText ? el('small', 'org-role-subtle', ' ' + roleText) : null);
@@ -554,12 +554,13 @@
     const collabList = data.collaborators || [];
     const followerList = data.followers || [];
     const memberRoles = new Map(memberList.map(m => [(m.login || '').toLowerCase(), m.role || 'Member']));
+    const collaboratorVisibility = data.visibility?.collaborators;
     const dirPanels = [
       directory('Members', memberList, 'members', data.visibility?.members,
-        collabList.length === 0 ? '0 outside collaborators' : null)
+        collabList.length === 0 && collaboratorVisibility === 'available' ? '0 outside collaborators' : null)
     ];
-    if (collabList.length > 0) {
-      dirPanels.push(directory('Outside collaborators', collabList, 'collaborators', data.visibility?.collaborators));
+    if (collabList.length > 0 || ['partial', 'unavailable'].includes(collaboratorVisibility)) {
+      dirPanels.push(directory('Outside collaborators', collabList, 'collaborators', collaboratorVisibility));
     }
     dirPanels.push(directory('Followers', followerList, 'followers', undefined, 'GitHub community'));
     community?.replaceChildren(

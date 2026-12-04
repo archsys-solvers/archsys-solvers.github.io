@@ -16,13 +16,13 @@
   <link rel="stylesheet"
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap">
   <link rel="preload" href="data/activity.json" as="fetch" crossorigin="anonymous">
-  <link rel="stylesheet" href="assets/activity.css?v=30">
-  <link rel="stylesheet" href="assets/feed.css?v=30">
-  <link rel="stylesheet" href="assets/organization.css?v=30">
-  <script defer src="assets/hub.js?v=30"></script>
-  <script defer src="assets/commit-chart.js?v=30"></script>
-  <script defer src="assets/organization.js?v=30"></script>
-  <script defer src="assets/activity.js?v=30"></script>
+  <link rel="stylesheet" href="assets/activity.css?v=34">
+  <link rel="stylesheet" href="assets/feed.css?v=34">
+  <link rel="stylesheet" href="assets/organization.css?v=34">
+  <script defer src="assets/hub.js?v=34"></script>
+  <script defer src="assets/commit-chart.js?v=34"></script>
+  <script defer src="assets/organization.js?v=34"></script>
+  <script defer src="assets/activity.js?v=34"></script>
 </head>
 
 <body>
@@ -249,6 +249,8 @@
             <div class="calendar-kpis" id="calendar-kpis" aria-live="polite"></div>
             <div class="panel-controls">
               <div class="telemetry-ranges" id="calendar-ranges" role="group" aria-label="Activity time window">
+                <button type="button" class="range-btn" data-range="30d" aria-pressed="false">30D</button>
+                <button type="button" class="range-btn" data-range="60d" aria-pressed="false">60D</button>
                 <button type="button" class="range-btn" data-range="90d" aria-pressed="true">90D</button>
                 <button type="button" class="range-btn" data-range="6m" aria-pressed="false">6M</button>
                 <button type="button" class="range-btn" data-range="1y" aria-pressed="false">1Y</button>
