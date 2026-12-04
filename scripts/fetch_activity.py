@@ -126,7 +126,7 @@ class GitHub:
         try:
             return (self.pages if pages else self.get)(path, params, public=public)
         except HTTPError as exc:
-            if exc.code in (403, 404) and exc.headers.get("X-RateLimit-Remaining") != "0":
+            if exc.code in (400, 401, 403, 404) and exc.headers.get("X-RateLimit-Remaining") != "0":
                 return None
             raise
 
@@ -138,9 +138,18 @@ class GitHub:
             try:
                 result = self.request("/graphql", body={"query": query, "variables": args})[0]
             except HTTPError as exc:
-                if exc.code in (401, 403, 404) and exc.headers.get("X-RateLimit-Remaining") != "0":
+                if exc.code == 400:
+                    try:
+                        time.sleep(1)
+                        result = self.request("/graphql", body={"query": query, "variables": args})[0]
+                    except HTTPError as retry_exc:
+                        if retry_exc.code in (400, 401, 403, 404) and retry_exc.headers.get("X-RateLimit-Remaining") != "0":
+                            raise GraphQLUnavailable from retry_exc
+                        raise
+                elif exc.code in (401, 403, 404) and exc.headers.get("X-RateLimit-Remaining") != "0":
                     raise GraphQLUnavailable from exc
-                raise
+                else:
+                    raise
             if result.get("errors"):
                 # Messages can contain privileged response values. Log only the error class.
                 types = {e.get("type", "query error") for e in result["errors"]}
@@ -606,5 +615,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (HTTPError, URLError, RuntimeError, TimeoutError) as err:
+    except HTTPError as err:
+        sys.exit(f"Snapshot failed ({err.code} on {err.url}): {err}")
+    except (URLError, RuntimeError, TimeoutError) as err:
         sys.exit(f"Snapshot failed: {err}")

@@ -662,11 +662,11 @@
   }
 
   const SHA = /^[a-f0-9]{40}$/i;
-  const SYNC_CACHE = 'archsys:sync:v6';
+  const SYNC_CACHE = 'archsys:sync:v7';
   const SYNC_TTL = 300000;
   const REPO_INTERVAL = 600000;
-  const MEMBERS_INTERVAL = 900000;
-  const EVENTS_INTERVAL = 600000;
+  const MEMBERS_INTERVAL = 1800000;
+  const EVENTS_INTERVAL = 900000;
   const BRANCH_SNAPSHOT = `https://raw.githubusercontent.com/${ORG}/${ORG}.github.io/main/data/activity.json`;
   const isPublished = location.origin === `https://${ORG}.github.io`;
   const OWNER_ALIASES = new Set(['ahmed ez-zouine', 'ahmed ezzouine', 'azouine', 'ubuntu']);
@@ -941,11 +941,12 @@
 
   async function refreshSnapshot(manual) {
     const latest = await (isPublished ? fetchBranchSnapshot(manual).catch(() => fetchSnapshot()) : fetchSnapshot());
-    if (Date.parse(latest.generated_at) <= Date.parse(baseStamp)) return;
+    if (Date.parse(latest.generated_at) <= Date.parse(baseStamp)) return false;
     data = latest;
     baseStamp = latest.generated_at;
     seen.clear();
     snapshotChanged();
+    return true;
   }
 
   function updateFields(target, values) {
@@ -1102,26 +1103,31 @@
     button.setAttribute('aria-busy', 'true');
     if (manual) status.textContent = 'Checking GitHub';
     let failure;
+    let snapshotUpdated = false;
     const onFailure = error => { if (!failure || error.message === 'rate') failure = error; };
-    const saved = checkSnapshot ? refreshSnapshot(manual).catch(onFailure) : null;
+    const saved = checkSnapshot ? refreshSnapshot(manual).then(updated => { snapshotUpdated = Boolean(updated); }).catch(onFailure) : null;
     try {
       const [reposResult] = await Promise.allSettled([
         githubPages(`/orgs/${ORG}/repos?type=public&sort=full_name`), saved,
       ]);
-      const members = manual || Date.now() >= membersDue ? refreshPublicMembers().catch(onFailure) : null;
+      const members = Date.now() >= membersDue ? refreshPublicMembers().catch(onFailure) : null;
       try {
         if (reposResult.status === 'rejected') throw reposResult.reason;
         const live = new Map(reposResult.value.filter(isPublicRepo).map(repo => [repo.name, repo]));
-        if (reconcileRepositories(live)) snapshotChanged();
+        const reposReconciled = reconcileRepositories(live);
+        if (reposReconciled) snapshotChanged();
         const commitsBySha = new Map(data.events.filter(event => event.type === 'commit').map(event => [`${event.repo}/${event.sha}`, event]));
         const pending = data.repos.filter(repo => repo.commit_sync_pending || (live.get(repo.name)?.pushed_at || '') > (repo.pushed_at || ''))
           .sort((a, b) => (live.get(b.name)?.pushed_at || '').localeCompare(live.get(a.name)?.pushed_at || ''));
         for (const repo of pending) {
           try {
             const commits = await syncRepoCommits(repo, commitsBySha);
-            repo.pushed_at = live.get(repo.name).pushed_at;
+            const rawRepo = live.get(repo.name);
+            repo.pushed_at = rawRepo.pushed_at;
             repo.commit_sync_pending = false;
-            repo.language_sync_pending = true;
+            if (rawRepo.language || Object.keys(repo.languages || {}).length > 0) {
+              repo.language_sync_pending = true;
+            }
             if (mergeUpdates(commits)) {
               for (const event of data.events) {
                 if (event.type === 'commit' && event.repo === repo.name) commitsBySha.set(`${repo.name}/${event.sha}`, event);
@@ -1133,7 +1139,7 @@
             if (error.message === 'rate') break;
           }
         }
-        if (manual || Date.now() >= eventsDue) {
+        if ((manual && pending.length > 0) || Date.now() >= eventsDue) {
           await Promise.all([
             refreshOrgStats().catch(onFailure),
             refreshEvents(live, commitsBySha).catch(onFailure),
@@ -1157,13 +1163,20 @@
       } finally { await members; }
     } catch (error) { onFailure(error); }
     finally {
-      const label = !failure ? 'Checked at ' + timeName.format(Date.now()) + ' UTC'
-        : failure.message === 'rate' ? 'GitHub rate limit · ' + snapshotLabel().toLowerCase()
-        : 'GitHub sync incomplete · ' + snapshotLabel().toLowerCase();
-      writeSyncCache(label);
+      const checkedLabel = 'Synced at ' + timeName.format(Date.now()) + ' UTC';
+      if (!failure) {
+        writeSyncCache(checkedLabel);
+        status.textContent = checkedLabel;
+      } else if (snapshotUpdated || !manual) {
+        status.textContent = snapshotLabel();
+      } else if (failure.message === 'rate') {
+        const resetNote = retryAt > Date.now() ? ' (resets ' + timeName.format(retryAt) + ' UTC)' : '';
+        status.textContent = 'API limit reached' + resetNote + ' · ' + snapshotLabel().toLowerCase();
+      } else {
+        status.textContent = 'Sync unavailable · ' + snapshotLabel().toLowerCase();
+      }
       syncing = button.disabled = false;
       button.removeAttribute('aria-busy');
-      status.textContent = label;
     }
   }
 
