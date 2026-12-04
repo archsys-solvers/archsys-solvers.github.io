@@ -43,13 +43,13 @@
     byId('detail-repos').textContent = [
       [totals.stars, 'star'], [totals.forks, 'fork'], [totals.watchers, 'watcher']
     ].filter(([n]) => Number.isFinite(n)).map(([n, unit]) => quantity(n, unit)).join(' · ');
-    const recent = repos.reduce((sum, repo) => sum + repo.commits_year, 0);
+    const recent = repos.reduce((sum, repo) => sum + (repo.commits_year || 0), 0);
     byId('detail-commits').textContent = Number.isFinite(recent) ? `${number.format(recent)} past 12 months` : 'Across public branches';
     const mergeEvents = Number.isFinite(totals.merge_events) ? totals.merge_events : null;
     byId('detail-prs').textContent = Number.isFinite(totals.merges)
       ? (mergeEvents != null ? `${number.format(totals.merges)} merged · ${quantity(mergeEvents, 'merge')}` : `${number.format(totals.merges)} merged`)
       : 'Public repositories';
-    const open = repos.reduce((sum, repo) => sum + repo.open_issues, 0);
+    const open = repos.reduce((sum, repo) => sum + (repo.open_issues || 0), 0);
     byId('detail-issues').textContent = Number.isFinite(open) && totals.issues != null ? `${number.format(open)} open · ${number.format(totals.issues - open)} closed` : 'Public repositories';
     if (byId('detail-members')) {
       byId('detail-members').textContent = Number.isFinite(contributorsCount) ? `${quantity(contributorsCount, 'contributor')} active` : 'Organization directory';
@@ -95,30 +95,6 @@
     cell.style.setProperty('--mouse-x', `${((event.clientX - r.left) / r.width) * 100}%`);
     cell.style.setProperty('--mouse-y', `${((event.clientY - r.top) / r.height) * 100}%`);
   });
-
-  const stage = byId('logoStage');
-  const tilt = byId('logoTilt');
-  let movement;
-  if (stage && tilt) {
-    stage.addEventListener('pointermove', event => {
-      if (motion.matches || event.pointerType !== 'mouse') return;
-      const bounds = stage.getBoundingClientRect();
-      const x = (event.clientX - bounds.left) / bounds.width - .5;
-      const y = (event.clientY - bounds.top) / bounds.height - .5;
-      cancelAnimationFrame(movement);
-      movement = requestAnimationFrame(() => {
-        tilt.style.setProperty('--rx', `${-y * 13}deg`);
-        tilt.style.setProperty('--ry', `${x * 13}deg`);
-      });
-    });
-    const resetTilt = () => {
-      cancelAnimationFrame(movement);
-      tilt.style.removeProperty('--rx');
-      tilt.style.removeProperty('--ry');
-    };
-    stage.addEventListener('pointerleave', resetTilt);
-    motion.addEventListener('change', resetTilt);
-  }
 
   const navigation = Array.from(document.querySelectorAll('.section-nav a'), link => ({link, section: byId(link.hash.slice(1))}));
   function markSection() {

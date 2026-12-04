@@ -318,7 +318,8 @@ def collect_repo(api, repo):
     raw_desc = clean(detail.get("description"))
     if not raw_desc or raw_desc.lower().startswith("dsc of "):
         raw_desc = REPO_DESCRIPTIONS.get(name, raw_desc)
-    metadata = dict(name=name, url=repo["html_url"], description=raw_desc,
+    metadata = dict(id=detail["id"], name=name, url=repo["html_url"], description=raw_desc,
+                    created_at=detail["created_at"],
                     languages=api.get(path + "/languages"), topics=[clean(t) for t in detail["topics"]],
                     license=licence.get("spdx_id") if licence.get("spdx_id") != "NOASSERTION" else licence.get("name"),
                     default_branch=clean(detail["default_branch"]), stars=detail["stargazers_count"],

@@ -135,6 +135,32 @@
 .org-rank-row:hover .org-rank-name, .org-rank-row:focus-visible .org-rank-name { color: var(--org-blue); text-decoration: underline; text-underline-offset: 3px; }
 
 #repository-grid { align-items: start; }
+.org-repository-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 13px;
+}
+.org-repository-search { flex: 1 1 220px; min-width: 0; max-width: 340px; }
+.org-repository-search input, .org-repository-sort select {
+  height: 34px;
+  padding: 5px 10px;
+  border: 1px solid #cbd4df;
+  border-radius: 6px;
+  background: var(--org-paper);
+  color: var(--org-ink);
+  font-size: .82rem;
+}
+.org-repository-search input { width: 100%; }
+.org-repository-search input::placeholder { color: var(--org-muted); }
+.org-repository-sort { display: inline-flex; align-items: center; gap: 7px; color: var(--org-muted); font-size: .8rem; font-weight: 500; }
+.org-repository-count { margin: 0 0 0 auto; color: var(--org-muted); font: .74rem/1.3 var(--org-mono); }
+.org-repository-empty { grid-column: 1 / -1; padding: 14px 2px; }
+.org-repository-more { display: flex; margin: 16px auto 0; }
+@media (max-width: 600px) {
+  .org-repository-search { flex-basis: 100%; max-width: none; }
+}
 .org-repo-card {
   display: flex;
   flex-direction: column;

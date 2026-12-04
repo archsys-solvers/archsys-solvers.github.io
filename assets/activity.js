@@ -8,10 +8,25 @@
   const DAY = 86400000;
   const PAGE_SIZE = 8;
   const tabs = { all: 'All', commit: 'Commits', pr: 'Pull requests', merge: 'Merges', issue: 'Issues' };
-  const filters = { tab: 'all', repo: '', author: '', search: '', day: '', shown: PAGE_SIZE };
+  const RANGES = {
+    '90d': { days: 90, step: 1, text: 'past 90 days', kernel: [0.08, 0.2, 0.48, 0.82, 1, 0.82, 0.48, 0.2, 0.08] },
+    '6m': { days: 180, step: 3, text: 'past 6 months', kernel: [0.15, 0.55, 1, 0.55, 0.15] },
+    '1y': { days: 364, step: 7, text: 'past 52 weeks', kernel: [0.18, 0.58, 1, 0.58, 0.18] },
+  };
+  const filters = { tab: 'all', repo: '', author: '', search: '', day: '', dayEnd: '', dayLabel: '', range: '90d', shown: PAGE_SIZE };
   const $ = (id) => document.getElementById(id);
   const format = new Intl.NumberFormat('en-US');
-  const dayName = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+  const normSep = (s) => s.replace(/\bSept\b/g, 'Sep');
+  const rawDayName = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' });
+  const rawWeekDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  const rawShortDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: '2-digit', month: 'short' });
+  const rawShortMonth = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'short' });
+  const rawShortMonthYear = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'short', year: 'numeric' });
+  const dayName = { format: (v) => normSep(rawDayName.format(v)) };
+  const weekDayFmt = { format: (v) => normSep(rawWeekDay.format(v)) };
+  const shortDay = { format: (v) => normSep(rawShortDay.format(v)) };
+  const shortMonth = { format: (v) => normSep(rawShortMonth.format(v)) };
+  const shortMonthYear = { format: (v) => normSep(rawShortMonthYear.format(v)) };
   const timeName = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' });
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const seen = new Set();
@@ -88,100 +103,179 @@
     return { active, best, peak };
   }
 
-  function sparkline(days, monthCols) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const weeks = [];
-    for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7).reduce((s, d) => s + d.n, 0));
-    const max = Math.max(1, ...weeks);
-    const W = 1000, H = 44, top = 7, base = 39;
-    const pts = weeks.map((v, i) => [((i + 0.5) / weeks.length) * W, base - (v / max) * (base - top)]);
+  function smoothSeries(values, kernel) {
+    const half = Math.floor(kernel.length / 2);
+    return values.map((_, i) => {
+      let sum = 0, weight = 0;
+      for (let k = 0; k < kernel.length; k++) {
+        const idx = i + k - half;
+        if (idx >= 0 && idx < values.length) {
+          sum += values[idx] * kernel[k];
+          weight += kernel[k];
+        }
+      }
+      return weight ? sum / weight : 0;
+    });
+  }
+
+  function buildCalendar(animate = false) {
+    const root = $('contribution-calendar');
+    const cfg = RANGES[filters.range] || RANGES['90d'];
+    const counts = data.heatmap || {};
+    const today = dateOf(dayKey(Date.now()) + 'T00:00:00Z');
+    const start = +today - (cfg.days - 1) * DAY;
+    const days = [];
+    for (let stamp = start; stamp <= +today; stamp += DAY) {
+      const key = dayKey(stamp);
+      days.push({ stamp, key, n: counts[key] || 0 });
+    }
+
+    const buckets = [];
+    for (let i = 0; i < days.length; i += cfg.step) {
+      const slice = days.slice(i, i + cfg.step);
+      const first = slice[0], last = slice[slice.length - 1];
+      const n = slice.reduce((s, d) => s + d.n, 0);
+      const sameYear = dateOf(first.stamp).getUTCFullYear() === dateOf(last.stamp).getUTCFullYear();
+      const dateText = first.key === last.key
+        ? weekDayFmt.format(dateOf(first.stamp)).replace(',', ' ·')
+        : (sameYear ? shortDay : dayName).format(dateOf(first.stamp)) + ' \u2192 ' + dayName.format(dateOf(last.stamp));
+      buckets.push({ start: first.key, end: last.key, startStamp: first.stamp, endStamp: last.stamp, n, dateText });
+    }
+
+    const maxBar = Math.max(1, ...buckets.map((b) => b.n));
+    const positive = buckets.map((b) => b.n).filter(Boolean).sort((a, b) => a - b);
+    const thresholds = [0.25, 0.55, 0.82].map((q) => positive[Math.floor(q * positive.length)] || 1);
+
+    const smoothed = smoothSeries(buckets.map((b) => b.n), cfg.kernel);
+    const maxCurve = Math.max(0.001, ...smoothed);
+    const W = 1000, H = 100, top = 13, base = 96;
+    const lastIdx = Math.max(1, buckets.length - 1);
+    const pts = smoothed.map((v, i) => [(i / lastIdx) * W, base - (v / maxCurve) * (base - top)]);
     let line = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
     for (let i = 1; i < pts.length; i++) {
       const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], mx = (x0 + x1) / 2;
       line += ' C' + mx.toFixed(1) + ' ' + y0.toFixed(1) + ' ' + mx.toFixed(1) + ' ' + y1.toFixed(1) + ' ' + x1.toFixed(1) + ' ' + y1.toFixed(1);
     }
-    const area = line + ' L' + pts[pts.length - 1][0].toFixed(1) + ' ' + base + ' L' + pts[0][0].toFixed(1) + ' ' + base + ' Z';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('class', 'calendar-spark');
-    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-    svg.setAttribute('preserveAspectRatio', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    const mid = ((top + base) / 2).toFixed(1);
-    const vLines = monthCols.map((c) => '<line class="spark-gridline-v" x1="' + ((c / weeks.length) * W).toFixed(1) + '" y1="0" x2="' + ((c / weeks.length) * W).toFixed(1) + '" y2="' + H + '"/>').join('');
-    svg.innerHTML = '<defs><linearGradient id="emerald-pulse-fill" x1="0" y1="0" x2="0" y2="1">'
-      + '<stop offset="0" stop-color="#22c55e" stop-opacity=".36"/><stop offset="1" stop-color="#22c55e" stop-opacity=".03"/></linearGradient></defs>'
-      + vLines
-      + '<line class="spark-gridline" x1="0" y1="' + top + '" x2="' + W + '" y2="' + top + '"/>'
-      + '<line class="spark-gridline" x1="0" y1="' + mid + '" x2="' + W + '" y2="' + mid + '"/>'
-      + '<line class="spark-baseline" x1="0" y1="' + base + '" x2="' + W + '" y2="' + base + '"/>'
-      + '<path class="spark-area" d="' + area + '"/>'
-      + '<path class="spark-line" pathLength="1" d="' + line + '"/>';
-    const wrap = el('div', { class: 'calendar-spark-wrap', 'aria-hidden': 'true' }, svg);
-    const peakIndex = weeks.indexOf(max);
-    weeks.forEach((v, idx) => {
-      if (!v) return;
-      const isPeak = idx === peakIndex && max > 0;
-      const dot = el('span', { class: isPeak ? 'spark-peak-dot' : 'spark-week-node' });
-      dot.style.left = (pts[idx][0] / W * 100).toFixed(2) + '%';
-      dot.style.top = (pts[idx][1] / H * 100).toFixed(2) + '%';
-      dot.style.setProperty('--col', idx);
-      wrap.append(dot);
-    });
-    const axis = el('div', { class: 'calendar-spark-axis', 'aria-hidden': 'true' },
-      el('span', {}, format.format(max)), el('span', {}, '0'));
-    return [axis, wrap];
-  }
+    const area = line + ' L' + W + ' ' + base + ' L0 ' + base + ' Z';
 
-  function buildCalendar(animate = false) {
-    const root = $('contribution-calendar');
-    const counts = data.heatmap || {};
-    const today = dateOf(dayKey(Date.now()) + 'T00:00:00Z');
-    const start = +today - (52 * 7 + today.getUTCDay()) * DAY;
-    const days = [];
-    for (let stamp = start; stamp <= today; stamp += DAY) {
-      const key = dayKey(stamp);
-      days.push({ stamp, key, n: counts[key] || 0 });
+    const rulerTicks = [{ idx: 0, pct: 0, text: cfg.days > 200 ? shortMonthYear.format(dateOf(buckets[0].startStamp)) : shortDay.format(dateOf(buckets[0].startStamp)), kind: 'edge-start' }];
+    let lastTickPct = 0;
+    for (let idx = 1; idx < lastIdx; idx++) {
+      const pct = (idx / lastIdx) * 100;
+      if (pct < 11 || pct > 87) continue;
+      const cur = dateOf(buckets[idx].startStamp);
+      const prev = dateOf(buckets[idx - 1].startStamp);
+      const monthStart = cur.getUTCMonth() !== prev.getUTCMonth();
+      const midMonth = cfg.step === 1 && cur.getUTCDate() === 16;
+      if (!monthStart && !midMonth) continue;
+      if (pct - lastTickPct < (cfg.days > 200 ? 13 : 11)) continue;
+      const label = monthStart
+        ? (cfg.step === 1 ? shortDay.format(cur) : (cur.getUTCMonth() === 0 ? shortMonthYear.format(cur) : shortMonth.format(cur)))
+        : shortDay.format(cur);
+      rulerTicks.push({ idx, pct, text: label, kind: monthStart ? 'month' : 'mid' });
+      lastTickPct = pct;
     }
-    const positive = days.map((d) => d.n).filter(Boolean).sort((a, b) => a - b);
-    const thresholds = [0.25, 0.5, 0.8].map((q) => positive[Math.floor(q * positive.length)] || 1);
-    const months = el('div', { class: 'calendar-months', 'aria-hidden': 'true' });
-    const grid = el('div', { class: 'calendar-days', role: 'group', 'aria-label': 'Filter activity by date. Use the arrow keys to move between days.' });
-    const active = filters.day || days[days.length - 1].key;
-    let lastLabel = -4;
-    const monthCols = [];
-    days.forEach(({ stamp, key, n }, index) => {
-      const date = dateOf(stamp);
-      const col = Math.floor(index / 7);
-      if ((index === 0 || date.getUTCDate() === 1) && col - lastLabel >= 3 && col < 51) {
-        const label = el('span', {}, date.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }));
-        label.style.gridColumn = (col + 1) + ' / span 3';
-        months.append(label);
-        if (col > 0) monthCols.push(col);
-        lastLabel = col;
-      }
-      const level = n ? 1 + thresholds.filter((t) => n > t).length : 0;
-      const description = dayName.format(date) + ' · ' + format.format(n) + (n === 1 ? ' event' : ' events');
-      const cell = el('button', { type: 'button', class: 'calendar-cell', 'data-day': key, 'data-level': level, 'data-n': n,
-        'aria-label': description, 'aria-pressed': String(filters.day === key), tabindex: key === active ? '0' : '-1' });
-      cell.style.setProperty('--col', col);
-      grid.append(cell);
+    rulerTicks.push({ idx: lastIdx, pct: 100, text: shortDay.format(dateOf(buckets[lastIdx].endStamp)), kind: 'edge-end' });
+
+    const ns = 'http://www.w3.org/2000/svg';
+    const gridSvg = document.createElementNS(ns, 'svg');
+    gridSvg.setAttribute('class', 'telemetry-grid-svg');
+    gridSvg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    gridSvg.setAttribute('preserveAspectRatio', 'none');
+    gridSvg.setAttribute('aria-hidden', 'true');
+    const mid = ((top + base) / 2).toFixed(1);
+    const vGuides = rulerTicks.slice(1, -1).map((t) => {
+      const x = ((t.idx / lastIdx) * W).toFixed(1);
+      const cls = t.kind === 'month' ? 'telemetry-guide-month' : 'telemetry-guide-v';
+      return '<line class="' + cls + '" x1="' + x + '" y1="0" x2="' + x + '" y2="' + base + '"/>';
+    }).join('');
+    gridSvg.innerHTML = vGuides
+      + '<line class="telemetry-guide-h" x1="0" y1="' + top + '" x2="' + W + '" y2="' + top + '"/>'
+      + '<line class="telemetry-guide-h" x1="0" y1="' + mid + '" x2="' + W + '" y2="' + mid + '"/>'
+      + '<line class="telemetry-baseline" x1="0" y1="' + base + '" x2="' + W + '" y2="' + base + '"/>';
+
+    const curveSvg = document.createElementNS(ns, 'svg');
+    curveSvg.setAttribute('class', 'telemetry-curve-svg');
+    curveSvg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    curveSvg.setAttribute('preserveAspectRatio', 'none');
+    curveSvg.setAttribute('aria-hidden', 'true');
+    curveSvg.innerHTML = '<defs><linearGradient id="telemetry-cobalt-fill" x1="0" y1="0" x2="0" y2="1">'
+      + '<stop offset="0" stop-color="#2055c5" stop-opacity=".16"/>'
+      + '<stop offset="1" stop-color="#2055c5" stop-opacity=".01"/></linearGradient></defs>'
+      + '<path class="telemetry-area" d="' + area + '"/>'
+      + '<path class="telemetry-line" d="' + line + '"/>';
+
+    const curveLayer = el('div', { class: 'telemetry-curve-layer', 'aria-hidden': 'true' }, curveSvg);
+    let peakIdx = 0;
+    for (let i = 1; i < buckets.length; i++) if (buckets[i].n >= buckets[peakIdx].n) peakIdx = i;
+    if (buckets[peakIdx]?.n > 0) {
+      const peakDot = el('span', { class: 'telemetry-peak-dot' });
+      peakDot.style.left = ((peakIdx / lastIdx) * 100).toFixed(2) + '%';
+      peakDot.style.top = (pts[peakIdx][1] / H * 100).toFixed(2) + '%';
+      curveLayer.append(peakDot);
+    }
+    const endDot = el('span', { class: 'telemetry-end-dot' });
+    endDot.style.left = '100%';
+    endDot.style.top = (pts[lastIdx][1] / H * 100).toFixed(2) + '%';
+    curveLayer.append(endDot);
+
+    const bars = el('div', { class: 'telemetry-bars', role: 'group', 'aria-label': 'Filter activity by time slice. Use Left and Right arrow keys to navigate.' });
+    bars.style.setProperty('--cols', String(buckets.length));
+    const activeStart = filters.day || buckets[lastIdx].start;
+    buckets.forEach((b, idx) => {
+      const level = b.n ? 1 + thresholds.filter((t) => b.n > t).length : 0;
+      const pct = b.n ? Math.max(13, Math.round((b.n / maxBar) * 76)) : 0;
+      const selected = filters.day === b.start && (filters.dayEnd || filters.day) === b.end;
+      const description = b.dateText + ' · ' + format.format(b.n) + (b.n === 1 ? ' event' : ' events');
+      const bar = el('i', { class: 'telemetry-bar', 'data-level': level, 'aria-hidden': 'true' });
+      if (pct) bar.style.setProperty('--bar-h', pct + '%');
+      bar.style.setProperty('--i', String(idx));
+      const slot = el('button', {
+        type: 'button', class: 'telemetry-slot',
+        'data-day': b.start, 'data-end': b.end, 'data-label': b.dateText, 'data-n': b.n,
+        'aria-label': description, 'aria-pressed': String(selected),
+        tabindex: b.start === activeStart ? '0' : '-1'
+      }, bar);
+      bars.append(slot);
     });
-    const weekdays = el('div', { class: 'calendar-weekdays', 'aria-hidden': 'true' },
-      ...['', 'Mon', '', 'Wed', '', 'Fri', ''].map((v) => el('span', {}, v)));
-    const chart = el('div', { class: 'calendar-chart' },
-      ...sparkline(days, monthCols),
-      el('span', { 'aria-hidden': 'true' }), months, weekdays, grid);
-    const scroller = el('div', { class: 'calendar-scroller' }, chart);
-    const legend = el('span', { class: 'calendar-legend', 'aria-hidden': 'true' }, 'Less',
-      ...[0, 1, 2, 3, 4].map((level) => el('i', { 'data-level': level })), 'More');
+
+    const unitLabel = cfg.step === 1 ? '/ day' : (cfg.step === 3 ? '/ 3d' : '/ wk');
+    const yLabel = el('span', { class: 'telemetry-ymax', 'aria-hidden': 'true' }, 'Peak ' + format.format(maxBar) + ' ' + unitLabel);
+    const plot = el('div', { class: 'telemetry-plot' }, gridSvg, curveLayer, bars);
+    const stage = el('div', { class: 'telemetry-stage' }, yLabel, plot);
+
+    const axis = el('div', { class: 'telemetry-axis', 'aria-hidden': 'true' },
+      ...rulerTicks.map((t) => {
+        const node = el('span', { class: 'telemetry-tick is-' + t.kind });
+        if (t.kind !== 'edge-start' && t.kind !== 'edge-end') node.style.left = t.pct.toFixed(2) + '%';
+        if (t.kind === 'edge-end') {
+          node.append(el('span', { class: 'tick-date' }, t.text), el('em', { class: 'tick-today' }, 'Today'));
+        } else {
+          node.textContent = t.text;
+        }
+        return node;
+      }));
+
+    const spanEl = $('calendar-span');
+    if (spanEl) {
+      const sameYr = dateOf(days[0].stamp).getUTCFullYear() === dateOf(days[days.length - 1].stamp).getUTCFullYear();
+      spanEl.replaceChildren(
+        el('time', { datetime: days[0].key }, (sameYr ? shortDay : dayName).format(dateOf(days[0].stamp))),
+        el('span', { class: 'date-arrow', 'aria-hidden': 'true' }, '\u2192'),
+        el('time', { datetime: days[days.length - 1].key }, dayName.format(dateOf(days[days.length - 1].stamp))));
+    }
+
     const sum = days.reduce((n, day) => n + day.n, 0);
-    const summary = format.format(sum) + (sum === 1 ? ' event' : ' events') + ' across 53 weeks';
+    const summary = format.format(sum) + (sum === 1 ? ' event' : ' events') + ' in ' + cfg.text;
     const readout = el('span', { class: 'calendar-readout' }, summary);
     const clear = el('button', { class: 'activity-date-clear', type: 'button', id: 'calendar-clear' }, icon('clear'), 'Clear date');
     clear.hidden = !filters.day;
-    clear.addEventListener('click', () => { setDay(''); grid.querySelector('[tabindex="0"]').focus(); restoreReadout(); });
+    clear.addEventListener('click', () => { setDay('', '', ''); bars.querySelector('[tabindex="0"]')?.focus(); restoreReadout(); });
+
+    const legend = el('span', { class: 'calendar-legend', 'aria-hidden': 'true' }, '0',
+      ...[0, 1, 2, 3, 4].map((level) => el('i', { 'data-level': level })), 'Peak');
     const tooltip = el('div', { class: 'calendar-tooltip', 'aria-hidden': 'true' });
-    root.replaceChildren(scroller, el('div', { class: 'calendar-footer' }, el('div', { class: 'calendar-description' }, readout, clear), legend), tooltip);
+    root.replaceChildren(stage, axis, el('div', { class: 'calendar-footer' }, el('div', { class: 'calendar-description' }, readout, clear), legend), tooltip);
 
     const stats = calendarStats(days);
     const kpis = $('calendar-kpis');
@@ -189,46 +283,63 @@
       const chip = (value, label) => el('span', { class: 'calendar-kpi' }, el('strong', {}, value), label);
       kpis.replaceChildren(
         chip(format.format(stats.active), stats.active === 1 ? 'active day' : 'active days'),
-        chip(format.format(stats.best), 'day streak'),
-        stats.peak.n ? chip(format.format(stats.peak.n), 'peak · ' + dateOf(stats.peak.stamp).toLocaleString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })) : null);
+        chip(format.format(stats.best) + 'd', 'streak'),
+        stats.peak.n ? chip(format.format(stats.peak.n), 'peak · ' + shortDay.format(dateOf(stats.peak.stamp))) : null);
     }
 
-    const cells = [...grid.children];
+    const rangeGroup = $('calendar-ranges');
+    if (rangeGroup) {
+      for (const btn of rangeGroup.querySelectorAll('[data-range]')) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.range === filters.range));
+      }
+    }
+
+    const cells = [...bars.children];
     function restoreReadout() {
-      const selected = cells.find((cell) => cell.dataset.day === filters.day);
+      const selected = cells.find((cell) => cell.getAttribute('aria-pressed') === 'true');
       readout.textContent = selected?.getAttribute('aria-label') || summary;
     }
     function showTip(cell) {
       const n = Number(cell.dataset.n);
-      tooltip.replaceChildren(el('strong', {}, format.format(n) + (n === 1 ? ' event' : ' events')),
-        ' · ' + dayName.format(dateOf(cell.dataset.day + 'T00:00:00Z')));
+      tooltip.replaceChildren(
+        el('strong', {}, format.format(n) + (n === 1 ? ' event' : ' events')),
+        el('span', { class: 'tip-sep', 'aria-hidden': 'true' }, '·'),
+        el('span', { class: 'tip-date' }, cell.dataset.label));
       const box = root.getBoundingClientRect();
       const r = cell.getBoundingClientRect();
-      tooltip.style.left = (r.left - box.left + r.width / 2) + 'px';
+      const rawX = r.left - box.left + r.width / 2;
+      const clampedX = Math.min(box.width - 76, Math.max(76, rawX));
+      tooltip.style.left = clampedX + 'px';
       tooltip.style.top = (r.top - box.top) + 'px';
       tooltip.classList.add('is-visible');
       readout.textContent = cell.getAttribute('aria-label');
     }
     function hideTip() { tooltip.classList.remove('is-visible'); restoreReadout(); }
-    grid.addEventListener('pointerover', (e) => { if (e.target.dataset.day) showTip(e.target); });
-    grid.addEventListener('pointerleave', hideTip);
-    grid.addEventListener('focusin', (e) => {
-      if (e.target.dataset.day) showTip(e.target);
-      for (const cell of cells) cell.tabIndex = cell === e.target ? 0 : -1;
+    bars.addEventListener('pointerover', (e) => {
+      const slot = e.target.closest('.telemetry-slot');
+      if (slot) showTip(slot);
     });
-    grid.addEventListener('focusout', hideTip);
-    scroller.addEventListener('scroll', () => tooltip.classList.remove('is-visible'), { passive: true });
-    grid.addEventListener('click', (e) => {
-      if (e.target.dataset.day) {
-        setDay(e.target.dataset.day === filters.day ? '' : e.target.dataset.day);
-        restoreReadout();
-      }
+    bars.addEventListener('pointerleave', hideTip);
+    bars.addEventListener('focusin', (e) => {
+      const slot = e.target.closest('.telemetry-slot');
+      if (!slot) return;
+      showTip(slot);
+      for (const cell of cells) cell.tabIndex = cell === slot ? 0 : -1;
     });
-    grid.addEventListener('keydown', (e) => {
-      const steps = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7, Home: -days.length, End: days.length };
-      if (!(e.key in steps)) return;
+    bars.addEventListener('focusout', hideTip);
+    bars.addEventListener('click', (e) => {
+      const slot = e.target.closest('.telemetry-slot');
+      if (!slot) return;
+      const same = slot.dataset.day === filters.day && slot.dataset.end === (filters.dayEnd || filters.day);
+      setDay(same ? '' : slot.dataset.day, same ? '' : slot.dataset.end, same ? '' : slot.dataset.label);
+      restoreReadout();
+    });
+    bars.addEventListener('keydown', (e) => {
+      const slot = e.target.closest('.telemetry-slot');
+      const steps = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1, Home: -cells.length, End: cells.length };
+      if (!slot || !(e.key in steps)) return;
       e.preventDefault();
-      cells[Math.min(cells.length - 1, Math.max(0, cells.indexOf(e.target) + steps[e.key]))].focus();
+      cells[Math.min(cells.length - 1, Math.max(0, cells.indexOf(slot) + steps[e.key]))].focus();
     });
     restoreReadout();
     root.classList.remove('calendar-animate');
@@ -236,15 +347,18 @@
       void root.offsetWidth;
       root.classList.add('calendar-animate');
     }
-    requestAnimationFrame(() => { scroller.scrollLeft = scroller.scrollWidth; });
   }
 
-  function setDay(day) {
+  function setDay(day, end = day, label = '') {
     filters.day = day;
+    filters.dayEnd = end || day;
+    filters.dayLabel = label;
     for (const cell of $('contribution-calendar').querySelectorAll('[data-day]')) {
-      cell.setAttribute('aria-pressed', String(cell.dataset.day === day));
+      const match = Boolean(day) && cell.dataset.day === day && cell.dataset.end === (end || day);
+      cell.setAttribute('aria-pressed', String(match));
     }
-    $('calendar-clear').hidden = !day;
+    const clear = $('calendar-clear');
+    if (clear) clear.hidden = !day;
     resetPage();
   }
 
@@ -311,7 +425,10 @@
   function searchMatches(e) {
     if (filters.repo && e.repo !== filters.repo) return false;
     if (filters.author && e.author?.login !== filters.author && e.merged_by?.login !== filters.author) return false;
-    if (filters.day && e.date.slice(0, 10) !== filters.day) return false;
+    if (filters.day) {
+      const d = e.date.slice(0, 10);
+      if (d < filters.day || d > (filters.dayEnd || filters.day)) return false;
+    }
     if (!filters.search) return true;
     return [e.title, e.body, e.sha, e.ref, e.number && '#' + e.number].filter(Boolean).some((v) => String(v).toLowerCase().includes(filters.search));
   }
@@ -355,7 +472,7 @@
     more.textContent = 'Show ' + format.format(Math.min(PAGE_SIZE, Math.max(0, list.length - filters.shown))) + ' more events';
     const dateChip = $('activity-clear-date');
     dateChip.hidden = !filters.day;
-    dateChip.lastChild.textContent = filters.day ? 'Clear date · ' + dayName.format(dateOf(filters.day + 'T00:00:00Z')) : '';
+    dateChip.lastChild.textContent = filters.day ? 'Clear date · ' + (filters.dayLabel || dayName.format(dateOf(filters.day + 'T00:00:00Z'))) : '';
   }
 
   function resetPage() { filters.shown = PAGE_SIZE; renderFeed(true); }
@@ -369,6 +486,7 @@
       const select = $('activity-' + key);
       const sorted = [...new Set(values)].sort((a, b) => a.localeCompare(b));
       select.replaceChildren(el('option', { value: '' }, label), ...sorted.map((v) => el('option', { value: v }, v)));
+      if (!sorted.includes(filters[key])) filters[key] = '';
       select.value = filters[key];
     }
   }
@@ -403,7 +521,7 @@
     }
     const clear = el('button', { type: 'button', id: 'activity-clear-date', class: 'activity-date-clear' }, icon('clear'), el('span'));
     clear.addEventListener('click', () => {
-      setDay('');
+      setDay('', '', '');
       buildCalendar();
       search.focus();
     });
@@ -425,7 +543,7 @@
   window.addEventListener('activity:filter', (e) => {
     if (!data) return;
     filters.tab = 'all';
-    filters.search = filters.day = '';
+    filters.search = filters.day = filters.dayEnd = filters.dayLabel = '';
     for (const key of ['repo', 'author']) {
       const select = $('activity-' + key);
       select.value = e.detail?.[key] || '';
@@ -439,10 +557,11 @@
   });
 
   let retryAt = 0;
-  async function github(path) {
+  async function githubResponse(path) {
     if (Date.now() < retryAt) throw Error('rate');
     const response = await fetch(API + path, {
-      credentials: 'omit', referrerPolicy: 'no-referrer', headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-cache', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+      headers: { Accept: 'application/vnd.github+json' },
       signal: AbortSignal.timeout(15000),
     });
     if ([403, 429].includes(response.status)) {
@@ -452,7 +571,23 @@
       throw Error('rate');
     }
     if (!response.ok) throw Error(String(response.status));
-    return response.json();
+    return response;
+  }
+
+  async function github(path) {
+    return (await githubResponse(path)).json();
+  }
+
+  async function githubPages(path) {
+    const items = [];
+    const separator = path.includes('?') ? '&' : '?';
+    for (let page = 1; ; page++) {
+      const response = await githubResponse(`${path}${separator}per_page=100&page=${page}`);
+      const batch = await response.json();
+      if (!Array.isArray(batch)) throw Error('GitHub returned an invalid collection');
+      items.push(...batch);
+      if (!response.headers.get('Link')?.includes('rel="next"')) return items;
+    }
   }
 
   function actor(raw) {
@@ -461,7 +596,7 @@
   }
 
   const SHA = /^[a-f0-9]{40}$/i;
-  const SYNC_CACHE = 'archsys:sync:v2';
+  const SYNC_CACHE = 'archsys:sync:v4';
   const SYNC_TTL = 90000;
   const OWNER_ALIASES = new Set(['ahmed ez-zouine', 'ahmed ezzouine', 'azouine', 'ubuntu']);
   let baseStamp = '';
@@ -488,44 +623,53 @@
       additions: raw.stats?.additions, deletions: raw.stats?.deletions };
   }
 
-  async function syncRepoCommits(snapRepo, existingShas) {
+  async function syncRepoCommits(snapRepo, commitsBySha) {
     const repo = snapRepo.name;
-    const branch = snapRepo.default_branch || 'main';
     const root = '/repos/' + ORG + '/' + encodeURIComponent(repo);
+    const histories = new Map();
     const found = [];
-    let sawNew = false;
-    for (let page = 1; page <= 3; page++) {
-      const batch = await github(root + '/commits?per_page=50&page=' + page);
-      if (!Array.isArray(batch) || !batch.length) break;
-      let hitExisting = false;
-      for (const item of batch) {
-        if (existingShas.has(repo + '/' + item.sha)) hitExisting = true;
-        else sawNew = true;
-        const ev = commitEvent(item, repo, branch);
-        if (ev) found.push(ev);
-      }
-      if (hitExisting || batch.length < 50) break;
+    let branches;
+    try {
+      branches = await githubPages(root + '/branches');
+    } catch (error) {
+      if (error.message === '409') return found;
+      throw error;
     }
-    if (!sawNew) {
-      const branches = await github(root + '/branches?per_page=25');
-      if (Array.isArray(branches)) {
-        for (const b of branches) {
-          if (!b?.name || b.name === branch || existingShas.has(repo + '/' + b.commit?.sha)) continue;
-          const batch = await github(root + '/commits?sha=' + encodeURIComponent(b.name) + '&per_page=25');
-          if (Array.isArray(batch)) {
-            for (const item of batch) {
-              const ev = commitEvent(item, repo, clean(b.name));
-              if (ev) found.push(ev);
-            }
+    branches.sort((a, b) => Number(b.name === snapRepo.default_branch) - Number(a.name === snapRepo.default_branch));
+    for (const branch of branches) {
+      const sha = branch.commit?.sha;
+      if (!SHA.test(sha) || typeof branch.name !== 'string') continue;
+      const name = clean(branch.name);
+      const known = commitsBySha.get(repo + '/' + sha);
+      if (!snapRepo.commit_sync_pending && known?.branches?.includes(name)) continue;
+      if (!histories.has(sha)) {
+        if (snapRepo.commit_sync_pending) {
+          histories.set(sha, await githubPages(root + '/commits?sha=' + sha));
+        } else {
+          const collected = [];
+          for (let page = 1; ; page++) {
+            const response = await githubResponse(`${root}/commits?sha=${sha}&per_page=100&page=${page}`);
+            const batch = await response.json();
+            if (!Array.isArray(batch)) throw Error('GitHub returned an invalid collection');
+            collected.push(...batch);
+            const tail = batch[batch.length - 1];
+            const tailKnown = tail && commitsBySha.get(repo + '/' + tail.sha)?.branches?.includes(name);
+            if (tailKnown || !response.headers.get('Link')?.includes('rel="next"')) break;
           }
+          histories.set(sha, collected);
         }
+      }
+      for (const raw of histories.get(sha)) {
+        const event = commitEvent(raw, repo, name);
+        if (event) found.push(event);
       }
     }
     return found;
   }
 
   async function pushedCommits(repo, payload) {
-    const branch = clean(payload.ref?.replace(/^refs\/heads\//, ''));
+    if (!payload.ref?.startsWith('refs/heads/')) return [];
+    const branch = clean(payload.ref.slice('refs/heads/'.length));
     const root = '/repos/' + ORG + '/' + encodeURIComponent(repo);
     if (SHA.test(payload.head) && !/^0+$/.test(payload.head)) {
       const comparing = SHA.test(payload.before) && !/^0+$/.test(payload.before);
@@ -573,7 +717,9 @@
       const number = p.number || (pr ? p.pull_request : p.issue)?.number;
       if (!Number.isSafeInteger(number) || number < 1) return [];
       const endpoint = path + (pr ? '/pulls/' : '/issues/') + number;
-      const item = ticket(await github(endpoint), pr ? 'pr' : 'issue', repo);
+      const raw = await github(endpoint);
+      if (pr && raw.head?.repo && raw.head.repo.private !== false) return [];
+      const item = ticket(raw, pr ? 'pr' : 'issue', repo);
       if (pr) {
         let count = 0;
         for (let page = 1; ; page++) {
@@ -631,7 +777,6 @@
         increment(data.totals, field, 1);
         if (e.type === 'commit') {
           if (stamp >= +cutoff) increment(repo, 'commits_year', 1);
-          repo.pushed_at = [repo.pushed_at || '', e.date].sort().pop();
           if (e.author?.login) {
             const person = data.contributors.find((a) => a.login.toLowerCase() === e.author.login.toLowerCase());
             if (person) person.commits += 1;
@@ -692,122 +837,208 @@
     } catch { /* storage unavailable */ }
   }
 
-  async function synchronize(manual = false) {
+  function snapshotChanged() {
+    updateSelectors();
+    buildCalendar();
+    renderFeed();
+    publish();
+  }
+
+  async function fetchSnapshot() {
+    const response = await fetch('data/activity.json', { cache: 'no-cache', signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw Error('Snapshot unavailable');
+    const snapshot = await response.json();
+    if (!Array.isArray(snapshot.events) || !Array.isArray(snapshot.repos) || !snapshot.org) throw Error('Invalid snapshot');
+    return snapshot;
+  }
+
+  function updateFields(target, values) {
+    let changed = false;
+    for (const [key, value] of Object.entries(values)) {
+      if (value != null && target[key] !== value) {
+        target[key] = value;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function isPublicRepo(repo) {
+    return repo?.private === false && repo.visibility === 'public' && repo.owner?.login?.toLowerCase() === ORG
+      && Number.isSafeInteger(repo.id) && typeof repo.name === 'string' && /^[\w.-]+$/.test(repo.name)
+      && repo.full_name?.toLowerCase() === `${ORG}/${repo.name.toLowerCase()}`;
+  }
+
+  function updateLanguageTotals() {
+    const combined = Object.create(null);
+    for (const repo of data.repos) {
+      for (const [name, bytes] of Object.entries(repo.languages || {})) combined[name] = (combined[name] || 0) + bytes;
+    }
+    data.languages = combined;
+  }
+
+  function removeObsoleteActivity(removed) {
+    data.events = data.events.filter(event => !removed.has(event.repo));
+    const cutoff = new Date();
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
+    const contributors = new Map();
+    data.heatmap = {};
+    for (const event of data.events) {
+      if (Date.parse(event.date) >= +cutoff) {
+        const date = event.date.slice(0, 10);
+        data.heatmap[date] = (data.heatmap[date] || 0) + 1;
+      }
+      if (event.type === 'commit' && event.author?.login) {
+        const key = event.author.login.toLowerCase();
+        if (!contributors.has(key)) contributors.set(key, { ...event.author, commits: 0 });
+        contributors.get(key).commits++;
+      }
+    }
+    data.contributors = [...contributors.values()].sort((a, b) => b.commits - a.commits);
+    data.totals.contributors = data.contributors.length;
+    data.totals.merge_events = data.events.filter(isMerge).length;
+  }
+
+  function reconcileRepositories(live) {
+    const older = new Map(data.repos.map(repo => [repo.name, repo]));
+    const removed = new Set(older.keys());
+    let changed = false;
+    const current = [...live.values()].map(raw => {
+      let repo = older.get(raw.name);
+      if (repo && (repo.id == null || repo.id === raw.id)) {
+        removed.delete(raw.name);
+      } else {
+        repo = {
+          name: raw.name, url: orgUrl(raw.name), description: '', languages: {},
+          topics: (raw.topics || []).map(clean), license: clean(raw.license?.spdx_id === 'NOASSERTION' ? raw.license.name : raw.license?.spdx_id) || null,
+          stars: raw.stargazers_count || 0, forks: raw.forks_count || 0, watchers: raw.watchers_count || 0,
+          commits: 0, commits_year: 0, prs: 0, merges: 0, issues: 0, open_prs: 0, open_issues: raw.open_issues_count || 0,
+          commit_sync_pending: true, language_sync_pending: true, ci_status: 'unavailable',
+        };
+        changed = true;
+      }
+      const fields = {
+        id: raw.id, created_at: raw.created_at, description: clean(raw.description) || repo.description,
+        default_branch: clean(raw.default_branch), stars: raw.stargazers_count, forks: raw.forks_count,
+        archived: raw.archived, fork: raw.fork,
+      };
+      if (updateFields(repo, fields)) changed = true;
+      return repo;
+    });
+    if (!changed && !removed.size) return false;
+    data.repos = current;
+    if (removed.size) removeObsoleteActivity(removed);
+    data.totals.repos = data.org.public_repos = current.length;
+    for (const key of ['stars', 'forks', 'watchers', 'commits', 'prs', 'merges', 'issues']) {
+      data.totals[key] = current.reduce((sum, repo) => sum + (repo[key] || 0), 0);
+    }
+    updateLanguageTotals();
+    return true;
+  }
+
+  async function synchronize(manual = false, checkSnapshot = true) {
     if (syncing) return;
     if (!data) { await load(); return; }
     const status = $('sync-status');
     const button = $('sync-now');
-    const label = new Date().toLocaleTimeString('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' }) + ' UTC';
     syncing = button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     if (manual) status.textContent = 'Checking GitHub';
-    let failure = null;
-    let metaChanged = false;
-    let reposSynced = false;
+    let failure;
+    let changed = false;
     const updates = [];
     try {
-      const [orgResult, reposResult, eventsResult] = await Promise.allSettled([
+      const [reposResult, published] = await Promise.allSettled([
+        githubPages('/orgs/' + ORG + '/repos?type=public&sort=full_name'),
+        checkSnapshot ? fetchSnapshot() : null,
+      ]);
+      if (published.status === 'fulfilled' && published.value && published.value.generated_at > baseStamp) {
+        data = published.value;
+        baseStamp = data.generated_at;
+        seen.clear();
+        changed = true;
+      }
+      if (reposResult.status === 'rejected') throw reposResult.reason;
+
+      const [orgResult, eventsResult] = await Promise.allSettled([
         github('/orgs/' + ORG),
-        github('/orgs/' + ORG + '/repos?type=public&per_page=100'),
         github('/orgs/' + ORG + '/events?per_page=100'),
       ]);
-      if (orgResult.status === 'fulfilled') {
+      if (orgResult.status === 'fulfilled' && orgResult.value.login?.toLowerCase() === ORG) {
         const raw = orgResult.value;
-        if (raw.login?.toLowerCase() === ORG) {
-          const fields = { followers: raw.followers, public_repos: raw.public_repos, name: clean(raw.name || raw.login),
-            description: clean(raw.description), avatar: safeLink(raw.avatar_url, true), created_at: raw.created_at };
-          for (const [key, value] of Object.entries(fields)) {
-            if (value != null && data.org[key] !== value) { data.org[key] = value; metaChanged = true; }
-          }
-          if (Number.isFinite(raw.followers) && data.totals.followers !== raw.followers) {
-            data.totals.followers = raw.followers;
-            metaChanged = true;
-          }
-        }
-      } else failure = orgResult.reason;
+        changed = updateFields(data.org, {
+          followers: raw.followers, name: clean(raw.name || raw.login), description: clean(raw.description),
+          avatar: safeLink(raw.avatar_url, true), created_at: raw.created_at,
+        }) || changed;
+        changed = updateFields(data.totals, {followers: raw.followers}) || changed;
+      } else if (orgResult.status === 'rejected') failure = orgResult.reason;
 
-      if (reposResult.status === 'fulfilled' && Array.isArray(reposResult.value)) {
-        reposSynced = true;
-        const existingShas = new Set(data.events.filter((e) => e.type === 'commit' && e.sha).map((e) => e.repo + '/' + e.sha));
-        const liveList = reposResult.value.filter((r) => r && r.private === false && r.owner?.login?.toLowerCase() === ORG && typeof r.name === 'string');
-        for (const liveRepo of liveList) {
-          let snapRepo = data.repos.find((r) => r.name.toLowerCase() === liveRepo.name.toLowerCase());
-          if (!snapRepo) {
-            snapRepo = {
-              name: clean(liveRepo.name), url: orgUrl(liveRepo.name), description: clean(liveRepo.description),
-              languages: liveRepo.language ? { [clean(liveRepo.language)]: 1 } : {},
-              topics: Array.isArray(liveRepo.topics) ? liveRepo.topics.map(clean) : [],
-              license: liveRepo.license?.spdx_id && liveRepo.license.spdx_id !== 'NOASSERTION' ? clean(liveRepo.license.spdx_id) : clean(liveRepo.license?.name) || null,
-              default_branch: clean(liveRepo.default_branch || 'main'),
-              stars: liveRepo.stargazers_count || 0, forks: liveRepo.forks_count || 0, watchers: 0,
-              issues: 0, open_issues: 0, prs: 0, open_prs: 0, merges: 0, commits: 0, commits_year: 0,
-              pushed_at: '', archived: Boolean(liveRepo.archived), fork: Boolean(liveRepo.fork),
-              docs_url: null, ci: null, ci_status: 'available', latest_release: null, latest_tag: null
-            };
-            data.repos.push(snapRepo);
-            data.totals.repos = data.repos.length;
-            metaChanged = true;
+      const live = new Map(reposResult.value.filter(isPublicRepo).map(repo => [repo.name, repo]));
+      if (reconcileRepositories(live)) {
+        snapshotChanged();
+        changed = false;
+      }
+      const knownCommits = new Map(data.events.filter(event => event.type === 'commit').map(event => [event.repo + '/' + event.sha, event]));
+      const scanned = new Set();
+      for (const repo of data.repos) {
+        const pushedAt = live.get(repo.name)?.pushed_at;
+        const hasNewPush = Boolean(pushedAt && pushedAt > (repo.pushed_at || ''));
+        try {
+          if (repo.commit_sync_pending || hasNewPush) {
+            const commits = await syncRepoCommits(repo, knownCommits);
+            for (const commit of commits) updates.push(commit);
+            if (pushedAt) repo.pushed_at = pushedAt;
+            repo.commit_sync_pending = false;
+            if (hasNewPush) repo.language_sync_pending = true;
+            scanned.add(repo.name);
+            changed = true;
           }
-          if (Number.isFinite(liveRepo.stargazers_count) && snapRepo.stars !== liveRepo.stargazers_count) {
-            snapRepo.stars = liveRepo.stargazers_count;
-            data.totals.stars = data.repos.reduce((s, r) => s + (r.stars || 0), 0);
-            metaChanged = true;
+          if (repo.language_sync_pending) {
+            repo.languages = await github(`/repos/${ORG}/${encodeURIComponent(repo.name)}/languages`);
+            repo.language_sync_pending = false;
+            updateLanguageTotals();
+            changed = true;
           }
-          if (Number.isFinite(liveRepo.forks_count) && snapRepo.forks !== liveRepo.forks_count) {
-            snapRepo.forks = liveRepo.forks_count;
-            data.totals.forks = data.repos.reduce((s, r) => s + (r.forks || 0), 0);
-            metaChanged = true;
-          }
-          if (liveRepo.default_branch && snapRepo.default_branch !== clean(liveRepo.default_branch)) {
-            snapRepo.default_branch = clean(liveRepo.default_branch);
-            metaChanged = true;
-          }
-          const livePush = Date.parse(liveRepo.pushed_at || '');
-          const snapPush = Date.parse(snapRepo.pushed_at || '');
-          if (Number.isFinite(livePush) && (!Number.isFinite(snapPush) || livePush > snapPush)) {
-            try {
-              updates.push(...await syncRepoCommits(snapRepo, existingShas));
-              snapRepo.pushed_at = liveRepo.pushed_at;
-              metaChanged = true;
-            } catch (error) {
-              if (error.message !== '404' && error.message !== '409') { failure = error; break; }
-            }
-          }
+        } catch (error) {
+          failure = error;
+          if (error.message === 'rate') break;
         }
-      } else if (reposResult.status === 'rejected') {
-        failure = reposResult.reason;
       }
 
       if (eventsResult.status === 'fulfilled' && Array.isArray(eventsResult.value)) {
-        const repos = new Map(data.repos.filter((r) => r.private !== true).map((r) => [(ORG + '/' + r.name).toLowerCase(), r.name]));
-        const latest = eventsResult.value.filter((e) => e.public === true && repos.has(e.repo?.name?.toLowerCase())
-          && (!reposSynced || e.type !== 'PushEvent')
-          && e.created_at > data.generated_at && !seen.has(e.id)).reverse();
-        for (const e of latest) {
+        const names = new Map([...live.values()].map(repo => [repo.full_name.toLowerCase(), repo]));
+        const events = eventsResult.value.filter(event => event.public === true && event.created_at > data.generated_at && !seen.has(event.id));
+        for (const event of events.reverse()) {
+          const repo = names.get(event.repo?.name?.toLowerCase());
+          if (!repo || (event.repo.id != null && event.repo.id !== repo.id)) continue;
+          const push = event.type === 'PushEvent';
+          const ref = event.payload?.ref;
+          const known = knownCommits.get(repo.name + '/' + event.payload?.head);
+          const knownBranch = ref?.startsWith('refs/heads/') && known?.branches?.includes(clean(ref.slice('refs/heads/'.length)));
+          if (push && (scanned.has(repo.name) || knownBranch)) {
+            seen.add(event.id);
+            continue;
+          }
           try {
-            updates.push(...await fromPublicEvent(e, repos.get(e.repo.name.toLowerCase())));
-            seen.add(e.id);
+            updates.push(...await fromPublicEvent(event, repo.name));
+            seen.add(event.id);
           } catch (error) {
-            if (error.message === '404' || error.message === '410') seen.add(e.id);
+            if (error.message === '404' || error.message === '410') seen.add(event.id);
             else { failure = error; break; }
           }
         }
-      } else if (!reposSynced && eventsResult.status === 'rejected') {
-        throw eventsResult.reason;
-      }
-
-      const changed = mergeUpdates(updates);
-      if (changed) { buildCalendar(); updateSelectors(); renderFeed(); }
-      if (metaChanged || changed) publish();
-      if (!failure) writeSyncCache(label);
-    } catch (error) { failure = error; if (metaChanged) publish(); }
+      } else if (eventsResult.status === 'rejected') failure = eventsResult.reason;
+    } catch (error) { failure = error; }
     finally {
+      if (mergeUpdates(updates) || changed) snapshotChanged();
+      const label = timeName.format(Date.now()) + ' UTC';
+      if (!failure) writeSyncCache(label);
       syncing = button.disabled = false;
       button.removeAttribute('aria-busy');
       status.textContent = !failure ? 'Synced at ' + label
         : !manual ? snapshotLabel()
         : failure.message === 'rate' ? 'Rate limit · ' + snapshotLabel().toLowerCase()
-        : 'Offline · ' + snapshotLabel().toLowerCase();
+        : 'Live sync unavailable · ' + snapshotLabel().toLowerCase();
     }
   }
 
@@ -817,10 +1048,7 @@
     button.disabled = true;
     let cached = null;
     try {
-      const response = await fetch('data/activity.json', { cache: 'no-cache' });
-      if (!response.ok) throw Error();
-      const snapshot = await response.json();
-      if (!Array.isArray(snapshot.events) || !Array.isArray(snapshot.repos) || !snapshot.org) throw Error();
+      const snapshot = await fetchSnapshot();
       baseStamp = snapshot.generated_at || '';
       cached = readSyncCache(baseStamp);
       data = cached ? cached.snapshot : snapshot;
@@ -835,11 +1063,18 @@
       $('activity-feed').replaceChildren(el('p', { class: 'activity-empty' }, 'The activity snapshot could not be loaded. Select Sync now to retry.'));
     } finally { button.disabled = false; }
     if (data && (!cached || Date.now() - cached.syncedAt > SYNC_TTL)) {
-      void synchronize(false);
+      void synchronize(false, false);
     }
   }
 
   $('sync-now').addEventListener('click', () => { void synchronize(true); });
+  $('calendar-ranges')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-range]');
+    if (!btn || !data || btn.dataset.range === filters.range) return;
+    filters.range = btn.dataset.range;
+    if (filters.day) setDay('', '', '');
+    buildCalendar(true);
+  });
   const replay = $('calendar-replay');
   replay?.addEventListener('click', () => {
     const cal = $('contribution-calendar');

@@ -211,8 +211,14 @@
         el('span', 'org-rank-name', repo.name), mark, el('span', 'org-rank-value', textNumber(repo.commits_year)));
       return el('li', '', row);
     });
-    return [lang, el('div', 'org-panel org-analytics', panelTitle('Commits by repository', 'Last 12 months'),
-      rows.length ? el('ul', 'org-rank-list', ...rows) : el('p', 'org-empty', 'No public repositories.'))];
+    const visibleRows = rows.slice(0, 8);
+    const rankPanel = el('div', 'org-panel org-analytics', panelTitle('Commits by repository', 'Last 12 months'),
+      visibleRows.length ? el('ul', 'org-rank-list', ...visibleRows) : el('p', 'org-empty', 'No public repositories.'));
+    if (rows.length > 8) {
+      rankPanel.append(disclosure('More repositories (' + number.format(rows.length - 8) + ')',
+        el('ul', 'org-rank-list', ...rows.slice(8)), 'org-more-languages'));
+    }
+    return [lang, rankPanel];
   }
 
   function ciBadge(ci, visibility) {
@@ -441,6 +447,85 @@
       notes[visibility] ? el('p', 'org-scope-note', notes[visibility]) : null);
   }
 
+  const REPOSITORY_BATCH = 12;
+  const repositoryToolbar = document.getElementById('repository-toolbar');
+  const repositoryGrid = document.getElementById('repository-grid');
+  const repositorySearch = document.getElementById('repository-search');
+  const repositorySort = document.getElementById('repository-sort');
+  const repositoryMore = document.getElementById('repository-more');
+  const repositoryCount = document.getElementById('repository-count');
+  const repositoryOrder = {
+    updated: (a, b) => (b.pushed_at || b.created_at || '').localeCompare(a.pushed_at || a.created_at || ''),
+    commits: (a, b) => (b.commits || 0) - (a.commits || 0),
+    name: (a, b) => a.name.localeCompare(b.name)
+  };
+  let directoryRepos = [];
+  let shownRepos = REPOSITORY_BATCH;
+
+  function renderRepositoryDirectory(append = false) {
+    if (!repositoryGrid) return;
+    const query = repositorySearch ? repositorySearch.value.trim().toLowerCase() : '';
+    const terms = query ? query.split(/\s+/) : [];
+    const sortMode = repositorySort ? repositorySort.value : '';
+    const compare = repositoryOrder[sortMode];
+    const results = directoryRepos.filter(repo => {
+      if (!terms.length) return true;
+      const searchable = [repo.name, repo.description, ...Object.keys(repo.languages || {}), ...(repo.topics || [])].join(' ').toLowerCase();
+      return terms.every(term => searchable.includes(term));
+    });
+    if (compare && (terms.length || sortMode !== 'updated')) {
+      results.sort((a, b) => compare(a, b) || a.name.localeCompare(b.name));
+    }
+
+    const openDetails = new Set([...repositoryGrid.querySelectorAll('details[open]')].map(node =>
+      [node.closest('article')?.querySelector('h3')?.textContent, node.className].join('/')));
+    const start = append ? repositoryGrid.children.length : 0;
+    const cards = results.slice(start, shownRepos).map((repo, idx) => {
+      const card = repoCard(repo);
+      card.style.setProperty('--org-order', String(Math.min(start + idx, 5)));
+      for (const detail of card.querySelectorAll('details')) {
+        detail.open = openDetails.has([repo.name, detail.className].join('/'));
+      }
+      return card;
+    });
+
+    if (append) {
+      repositoryGrid.append(...cards);
+    } else {
+      const empty = el('p', 'org-empty org-repository-empty', query ? 'No repositories match your filter.' : 'No public repositories available.');
+      repositoryGrid.replaceChildren(...(cards.length ? cards : [empty]));
+    }
+
+    const needsOrganizer = directoryRepos.length > 6 || Boolean(query);
+    if (repositoryToolbar) repositoryToolbar.hidden = !needsOrganizer;
+    if (repositoryCount && needsOrganizer) {
+      const shown = Math.min(shownRepos, results.length);
+      const suffix = results.length === 1 ? ' repository' : ' repositories';
+      repositoryCount.textContent = (shown < results.length
+        ? `${number.format(shown)} of ${number.format(results.length)}` : number.format(results.length)) + suffix;
+    }
+    if (repositoryMore) {
+      const shown = Math.min(shownRepos, results.length);
+      repositoryMore.hidden = shown >= results.length;
+      if (shown < results.length) {
+        repositoryMore.textContent = 'Show ' + number.format(Math.min(REPOSITORY_BATCH, results.length - shown)) + ' more repositories';
+      }
+    }
+  }
+
+  repositorySearch?.addEventListener('input', () => {
+    shownRepos = REPOSITORY_BATCH;
+    renderRepositoryDirectory();
+  });
+  repositorySort?.addEventListener('change', () => {
+    shownRepos = REPOSITORY_BATCH;
+    renderRepositoryDirectory();
+  });
+  repositoryMore?.addEventListener('click', () => {
+    shownRepos += REPOSITORY_BATCH;
+    renderRepositoryDirectory(true);
+  });
+
   let orgPainted = false;
 
   function renderOrganization(data) {
@@ -459,20 +544,12 @@
       || a.name.localeCompare(b.name));
     const founder = Object.assign({ login: 'ahmedez-zouine', name: 'Ahmed EZ-ZOUINE', url: 'https://github.com/ahmedez-zouine' }, data.founder);
     const graphs = document.getElementById('organization-breakdown');
-    const grid = document.getElementById('repository-grid');
     const community = document.getElementById('community-directory');
-    const openDetails = grid ? new Set([...grid.querySelectorAll('details[open]')].map(node =>
-      [node.closest('article').querySelector('h3').textContent, node.className].join('/'))) : new Set();
     const expandedLanguages = graphs?.querySelector('details')?.open;
     graphs?.replaceChildren(...breakdown(data, repos));
     if (expandedLanguages && graphs?.querySelector('details')) graphs.querySelector('details').open = true;
-    grid?.replaceChildren(...(repos.length ? repos.map(repoCard) : [el('p', 'org-empty', 'No public repositories available.')]));
-    grid?.querySelectorAll('article').forEach((card, i) => {
-      card.style.setProperty('--org-order', String(Math.min(i, 5)));
-      for (const detail of card.querySelectorAll('details')) {
-        detail.open = openDetails.has([card.querySelector('h3').textContent, detail.className].join('/'));
-      }
-    });
+    directoryRepos = repos;
+    renderRepositoryDirectory();
     const memberList = data.members || [];
     const collabList = data.collaborators || [];
     const followerList = data.followers || [];
