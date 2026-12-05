@@ -17,10 +17,10 @@
   <link rel="stylesheet"
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap">
   <link rel="preload" href="data/activity.json" as="fetch" crossorigin="anonymous">
-  <link rel="stylesheet" href="assets/activity.css?v=37">
+  <link rel="stylesheet" href="assets/activity.css?v=38">
   <link rel="stylesheet" href="assets/feed.css?v=37">
   <link rel="stylesheet" href="assets/organization.css?v=37">
-  <script defer src="assets/hub.js?v=37"></script>
+  <script defer src="assets/hub.js?v=38"></script>
   <script defer src="assets/commit-chart.js?v=37"></script>
   <script defer src="assets/organization.js?v=37"></script>
   <script defer src="assets/activity.js?v=37"></script>
@@ -95,6 +95,10 @@
     <symbol id="icon-mail" viewBox="0 0 24 24">
       <rect x="3" y="5" width="18" height="14" rx="2" />
       <path d="m4 6 8 7 8-7" />
+    </symbol>
+    <symbol id="icon-globe" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14.5 14.5 0 0 0 0 18M12 3a14.5 14.5 0 0 1 0 18" />
     </symbol>
     <symbol id="icon-up" viewBox="0 0 24 24">
       <path d="M12 19V5m-6 6 6-6 6 6" />
@@ -311,6 +315,39 @@
           </div>
         </div>
         <div id="community-directory"></div>
+        <article id="visitors" class="visitor-panel" aria-labelledby="visitors-heading">
+          <div class="visitor-copy">
+            <div class="visitor-head">
+              <div class="visitor-title-row">
+                <h3 id="visitors-heading">Visitor map</h3>
+                <span class="visitor-meta">Global reach</span>
+              </div>
+              <p class="visitor-desc">Geographic distribution of engineers, researchers, and students exploring
+                archsys-solvers repositories, benchmarks, and technical documentation.</p>
+            </div>
+            <div class="visitor-foot">
+              <span class="visitor-note">Public portal telemetry</span>
+              <a class="visitor-cta" href="https://mapmyvisitors.com/web/1c9vc" target="_blank" rel="noopener"><svg
+                  class="icon" aria-hidden="true">
+                  <use href="#icon-globe" />
+                </svg>Interactive map</a>
+            </div>
+          </div>
+          <div class="visitor-stage">
+            <a class="visitor-map" href="https://mapmyvisitors.com/web/1c9vc" target="_blank" rel="noopener"
+              aria-label="Open the interactive visitor map on MapMyVisitors">
+              <img
+                src="https://mapmyvisitors.com/map.png?cl=9fb3ce&amp;w=700&amp;t=tt&amp;d=fCMVCD1wsLyUEcVSNf7dsWBMx2er0alWC1ItMLqrLdM&amp;co=ffffff&amp;ct=334155&amp;cmo=2055c5&amp;cmn=216e39"
+                alt="World map of visitor locations" width="700" height="357" decoding="async" fetchpriority="low">
+              <span class="visitor-fallback" aria-hidden="true">
+                <svg class="icon">
+                  <use href="#icon-globe" />
+                </svg>
+                <span>Map preview hidden by browser privacy settings · Open interactive map</span>
+              </span>
+            </a>
+          </div>
+        </article>
       </section>
     </div>
   </main>
