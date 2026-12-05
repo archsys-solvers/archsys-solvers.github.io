@@ -23,6 +23,10 @@
   gap: 12px;
 }
 
+.org-community-lead {
+  align-items: start;
+}
+
 .org-panel,
 .org-repo-card {
   --card-px: 18px;
@@ -765,6 +769,7 @@ button.org-link-btn {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  align-self: start;
   background: #ffffff;
   border-color: var(--org-line);
 }
@@ -946,32 +951,53 @@ button.org-link-btn {
 .org-contrib-panel {
   display: flex;
   flex-direction: column;
+  align-self: start;
 }
 
 .org-contributors {
   display: grid;
+  border-top: 1px solid #edf1f5;
+  padding-top: 4px;
+}
+
+.org-contributors.is-scrollable {
+  max-height: 118px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  padding-right: 4px;
 }
 
 .org-contrib-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(140px, .9fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(136px, .85fr);
   align-items: center;
-  gap: 14px;
-  padding: 10px 0;
-  border-top: 1px solid #edf1f5;
+  gap: 12px;
+  padding: 6px 2px;
+}
+
+.org-contrib-row + .org-contrib-row {
+  border-top: 1px solid #f1f5f9;
+}
+
+.org-contributors .org-avatar {
+  width: 26px;
+  height: 26px;
+  font-size: .61rem;
 }
 
 .org-contrib-identity {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 
 .org-contrib-login {
   font-weight: 500;
-  font-size: .83rem;
+  font-size: .815rem;
   color: var(--org-ink);
   overflow-wrap: anywhere;
 }
@@ -983,63 +1009,55 @@ button.org-link-btn {
 
 .org-contrib-share {
   display: grid;
-  font-size: .75rem;
-  padding: 2px 0;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(28px, 1fr) auto minmax(4.6ch, auto);
   align-items: center;
-  gap: 5px 8px;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: 4px;
+  font-size: .74rem;
+}
+
+.org-contrib-share:hover .org-contrib-count,
+.org-contrib-share:focus-visible .org-contrib-count {
+  color: var(--org-blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .org-contrib-count {
   font-family: var(--org-mono);
   font-weight: 500;
-  color: #334155;
-  font-size: .73rem;
+  color: var(--org-ink);
+  font-size: .74rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.org-contrib-share .org-share {
+  font-size: .71rem;
+  text-align: right;
 }
 
 .org-contrib-track {
-  grid-column: 1 / -1;
-  height: 4px;
-}
-
-.org-contrib-nav,
-.org-contrib-buttons {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.org-contrib-nav {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  border-top: 1px solid #edf1f5;
-  padding-top: 10px;
-}
-
-.org-contrib-range {
-  color: var(--org-muted);
-  font: .73rem/1.35 var(--org-mono);
-}
-
-.org-contrib-nav .button {
-  min-height: 32px;
-  padding: 4px 10px;
-  font-size: .76rem;
-}
-
-.org-contrib-nav .button[aria-disabled="true"] {
-  opacity: .55;
-  cursor: default;
-  transform: none;
+  height: 5px;
 }
 
 .org-person-link {
-  gap: 9px;
-  font-size: .84rem;
+  gap: 8px;
+  font-size: .82rem;
+  color: inherit;
+  text-decoration: none;
   overflow-wrap: anywhere;
-  line-height: 1.35;
+  line-height: 1.3;
   width: fit-content;
   max-width: 100%;
+}
+
+a.org-person-link:hover .org-contrib-login,
+a.org-person-link:focus-visible .org-contrib-login {
+  color: var(--org-blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .org-person-link>span:not(.org-avatar) {
@@ -1184,11 +1202,6 @@ button.org-link-btn {
   .org-directories.is-two-col {
     grid-template-columns: 1fr;
   }
-
-  .org-contrib-row {
-    grid-template-columns: 1fr;
-    gap: 6px;
-  }
 }
 
 @media (max-width: 720px) {
@@ -1198,6 +1211,10 @@ button.org-link-btn {
   .org-community-lead {
     grid-template-columns: 1fr;
   }
+
+  .org-contributors.is-scrollable {
+    max-height: 184px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -1206,7 +1223,13 @@ button.org-link-btn {
   }
 
   .org-contrib-row {
-    column-gap: 10px;
+    grid-template-columns: minmax(0, 1.15fr) minmax(108px, .85fr);
+    gap: 8px;
+  }
+
+  .org-contrib-share {
+    grid-template-columns: minmax(18px, 1fr) auto minmax(4.2ch, auto);
+    gap: 6px;
   }
 
   .org-contributors .org-person-link {
@@ -1273,6 +1296,10 @@ button.org-link-btn {
     padding: 18px 20px;
   }
 
+  .org-contributors.is-scrollable {
+    max-height: 126px;
+  }
+
   .org-repo-card {
     --card-px: 20px;
     padding-top: 18px;
@@ -1299,6 +1326,10 @@ button.org-link-btn {
 
   .org-panel {
     padding: 20px 24px;
+  }
+
+  .org-contributors.is-scrollable {
+    max-height: 136px;
   }
 
   .org-repo-card {
