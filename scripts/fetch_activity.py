@@ -36,6 +36,7 @@ API = "https://api.github.com"
 ACTOR = "login avatarUrl url"
 PAGE = "pageInfo { hasNextPage endCursor }"
 GUARD = "databaseId nameWithOwner isPrivate visibility"
+COMMIT_STAT_LIMIT = 20
 EMAIL = re.compile(r"[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.I)
 PHONE = re.compile(r"(?<![\w/.])(?:\+\d{1,3}[ .()-]*)?(?:\(\d{2,4}\)[ .-]*|\d{2,4}[ .-])\d{2,4}[ .-]\d{3,4}(?![\w/.])|(?<![\w/.])\+\d{9,15}\b")
 PUBLICATION = re.compile(
@@ -325,6 +326,50 @@ def rest_history(api, repo, path):
     return commits
 
 
+def line_counts(row):
+    counts = {field: row.get(field) for field in ("additions", "deletions")}
+    return counts if all(type(value) is int and value >= 0 for value in counts.values()) else None
+
+
+def fill_commit_stats(api, results, previous):
+    # REST commit lists omit stats. Reuse counts for the same repository ID and SHA.
+    repo_ids = {repo["name"]: repo.get("id") for repo in previous.get("repos", [])}
+    saved = {}
+    for event in previous.get("events", []):
+        repo_id = repo_ids.get(event.get("repo"))
+        if event.get("type") == "commit" and repo_id is not None and (counts := line_counts(event)):
+            saved[repo_id, event["sha"]] = counts
+
+    pending = []
+    for metadata, commits, _, _ in results:
+        for sha, commit in commits.items():
+            if line_counts(commit):
+                continue
+            counts = saved.get((metadata["id"], sha))
+            if counts:
+                commit.update(counts)
+            else:
+                pending.append((metadata["name"], sha, commit))
+
+    pending.sort(key=lambda item: item[2]["committedDate"], reverse=True)
+    for repo, sha, commit in pending[:COMMIT_STAT_LIMIT]:
+        path = f"/repos/{ORG}/{quote(repo, safe='')}/commits/{quote(sha, safe='')}"
+        try:
+            detail, headers = api.request(path, {"per_page": 1}, public=True)
+        except HTTPError as error:
+            if error.code in (404, 409, 422) and error.headers.get("X-RateLimit-Remaining") != "0":
+                continue
+            print(f"Commit detail requests stopped (HTTP {error.code}).", flush=True)
+            break
+        except (URLError, TimeoutError):
+            print("Commit detail requests stopped because GitHub was unavailable.", flush=True)
+            break
+        if detail.get("sha") == sha and (counts := line_counts(detail.get("stats") or {})):
+            commit.update(counts)
+        if int(headers.get("X-RateLimit-Remaining", "6")) <= 5:
+            break
+
+
 def rest_pulls(api, repo, path):
     for row in api.pages(path + "/pulls", {"state": "all"}, public=True):
         detail = path + f"/pulls/{row['number']}"
@@ -389,10 +434,6 @@ def collect_repo(api, repo):
             e = max(rows, key=lambda row: row["date"])
             return {"name": e["title"], "url": e["url"], "date": e["date"], "type": e["type"]}
 
-    def line_total(field):
-        quantities = [c[field] for c in commits.values()]
-        return sum(quantities) if all(q is not None for q in quantities) else None
-
     runs = api.optional(path + "/actions/runs", {"per_page": 1}, public=True)
     ci = None
     ci_status = "available" if runs is not None else "unavailable"
@@ -416,8 +457,7 @@ def collect_repo(api, repo):
                     forks=detail["forks_count"], watchers=detail["subscribers_count"], issues=len(issues),
                     open_issues=sum(i["state"] == "open" for i in issues), prs=len(pulls),
                     open_prs=sum(p["state"] == "open" for p in pulls), merges=sum(p["state"] == "merged" for p in pulls),
-                    commits=len(commits), additions=line_total("additions"),
-                    deletions=line_total("deletions"), pushed_at=detail["pushed_at"],
+                    commits=len(commits), pushed_at=detail["pushed_at"],
                     archived=detail["archived"], fork=detail["fork"], docs_url=docs_link(api, repo, path), ci=ci, ci_status=ci_status,
                     latest_release=latest(releases) or latest(tags), latest_tag=latest(tags))
     outside = api.optional(path + "/collaborators", {"affiliation": "outside"}, pages=True)
@@ -496,7 +536,7 @@ def user_location(api, login, cache):
     return loc or None
 
 
-def collect(api):
+def collect(api, previous):
     now = datetime.now(timezone.utc)
     last_day = calendar.monthrange(now.year - 1, now.month)[1]
     since = iso(now.replace(year=now.year - 1, day=min(now.day, last_day)))
@@ -515,6 +555,7 @@ def collect(api):
     followers = [{**actor(u), "location": user_location(api, u["login"], user_cache)}
                  for u in api.pages(f"/users/{ORG}/followers", public=True)]
     results = [collect_repo(api, repo) for repo in registered]
+    fill_commit_stats(api, results, previous)
     # Recheck visibility after collection and before serialization, using immutable IDs.
     allowed = {(r["id"], r["full_name"].lower()) for r in public_repos(api)}
     if allowed != {(r["id"], r["full_name"].lower()) for r in registered}:
@@ -526,6 +567,9 @@ def collect(api):
     available = 0
     for metadata, commits, items, outside in results:
         metadata["commits_year"] = 0
+        for field in ("additions", "deletions"):
+            quantities = [c[field] for c in commits.values()]
+            metadata[field] = None if None in quantities else sum(quantities)
         for sha, c in commits.items():
             who = resolve_author(c["author"] or {}, emails, names, profiles)
             key = who["login"].lower()
@@ -594,8 +638,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scheduled", action="store_true", help="ignore refresh-only differences when deciding to publish")
     args = parser.parse_args()
-    snapshot = collect(client())
     previous = json.loads(OUT.read_text()) if OUT.exists() else {}
+    snapshot = collect(client(), previous)
     previous.pop("generated_at", None)
     same = publication_view(previous) == publication_view(snapshot) if args.scheduled else previous == snapshot
     if same:

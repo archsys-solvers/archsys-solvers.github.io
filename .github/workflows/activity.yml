@@ -1,0 +1,64 @@
+name: Refresh organization activity
+
+on:
+  schedule:
+    - cron: "3-58/5 * * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [organization-activity]
+  push:
+    branches: [main]
+    paths-ignore:
+      - data/activity.json
+
+permissions: {}
+
+concurrency:
+  group: activity-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      actions: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Collect public activity
+        env:
+          ORG_ACTIVITY_TOKEN: ${{ secrets.ORG_ACTIVITY_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/fetch_activity.py --scheduled
+
+      - name: Publish snapshot and refresh Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          checked_out_head=$(git rev-parse HEAD)
+          current_head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [ "$current_head" != "$checked_out_head" ]; then
+            echo "The source branch changed during collection. Retry this refresh."
+            exit 1
+          fi
+          if ! git diff --quiet -- data/activity.json; then
+            previous_blob=$(git rev-parse HEAD:data/activity.json)
+            jq -n --rawfile snapshot data/activity.json --arg sha "$previous_blob" --arg branch "$GITHUB_REF_NAME" \
+              '{message:"chore: refresh organization activity", content:($snapshot | @base64), sha:$sha, branch:$branch}' |
+              gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/data/activity.json" --input - --silent
+          fi
+
+          expected=$(jq -er .generated_at data/activity.json)
+          deployed=$(curl -fsS --max-time 10 "https://archsys-solvers.github.io/data/activity.json?v=$GITHUB_RUN_ID" |
+            jq -er .generated_at) || deployed=""
+          if [ "$deployed" != "$expected" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+          fi

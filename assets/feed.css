@@ -164,6 +164,7 @@
 .activity-body + .activity-fields { margin-top: 12px; }
 .activity-fields dt { color: var(--muted); font-size: .76rem; }
 .activity-fields dd { margin: 1px 0 0; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; font-size: .86rem; }
+.activity-line-changes { display: inline-flex; flex-wrap: wrap; gap: 3px 8px; font-variant-numeric: tabular-nums; }
 .activity-plus { color: #236744; }
 .activity-minus { color: #ad3b4a; }
 .activity-empty { color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 24px; font-size: .9rem; text-align: center; }

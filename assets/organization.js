@@ -222,9 +222,11 @@
   }
 
   function ciBadge(ci, visibility) {
-    const labels = { success: 'Passing', failure: 'Failing', timed_out: 'Timed out', action_required: 'Action required',
+    const labels = {
+      success: 'Passing', failure: 'Failing', timed_out: 'Timed out', action_required: 'Action required',
       stale: 'Stale', cancelled: 'Cancelled', skipped: 'Skipped', neutral: 'Neutral', queued: 'Queued',
-      in_progress: 'In progress', waiting: 'Waiting', requested: 'Requested', pending: 'Pending' };
+      in_progress: 'In progress', waiting: 'Waiting', requested: 'Requested', pending: 'Pending'
+    };
     const state = ci?.status || '';
     const label = ci ? (Object.hasOwn(labels, state) ? labels[state] : 'Unavailable') : visibility === 'unavailable' ? 'CI unavailable' : 'No CI run';
     const style = state === 'success' ? 'pass' :
@@ -390,10 +392,21 @@
       footer);
   }
 
+  const CONTRIBUTOR_PAGE_SIZE = 4;
+  let contributorPage = 0;
+
   function contributorsPanel(people, memberRoles) {
     const ranked = [...people].sort((a, b) => b.commits - a.commits || a.login.localeCompare(b.login));
     const total = ranked.reduce((sum, person) => sum + (person.commits || 0), 0);
-    const rows = ranked.map((person, idx) => {
+    const badgeNote = total ? number.format(total) + ' commits' : 'All-time';
+    const panel = el('div', 'org-panel org-contrib-panel', panelTitle('Top contributors', badgeNote));
+    if (!ranked.length) {
+      contributorPage = 0;
+      panel.append(el('p', 'org-empty', 'No contributors recorded.'));
+      return panel;
+    }
+
+    function contributorRow(person, idx) {
       const share = percent(person.commits, total);
       const fill = el('span');
       fill.style.width = (total ? Math.max(2, 100 * person.commits / total) : 0) + '%';
@@ -412,11 +425,41 @@
         el('span', 'org-share', share),
         track);
       return el('li', 'org-contrib-row', account, filter);
-    });
-    const badgeNote = total ? number.format(total) + ' commits' : 'All-time';
-    return el('div', 'org-panel org-contrib-panel',
-      panelTitle('Top contributors', badgeNote),
-      rows.length ? el('ol', 'org-contributors', ...rows) : el('p', 'org-empty', 'No contributors recorded.'));
+    }
+
+    const pageCount = Math.ceil(ranked.length / CONTRIBUTOR_PAGE_SIZE);
+    const list = el('ol', 'org-contributors');
+    list.id = 'top-contributor-list';
+    const range = el('span', 'org-contrib-range');
+    range.setAttribute('aria-live', 'polite');
+    const previous = el('button', 'button', 'Previous');
+    const next = el('button', 'button', 'Next');
+
+    function showPage(page) {
+      if (page < 0 || page >= pageCount) return;
+      contributorPage = page;
+      const start = page * CONTRIBUTOR_PAGE_SIZE;
+      const end = Math.min(start + CONTRIBUTOR_PAGE_SIZE, ranked.length);
+      list.start = start + 1;
+      list.replaceChildren(...ranked.slice(start, end).map(contributorRow));
+      range.textContent = number.format(start + 1) + '-' + number.format(end) + ' of ' + number.format(ranked.length);
+      previous.setAttribute('aria-disabled', String(page === 0));
+      next.setAttribute('aria-disabled', String(page === pageCount - 1));
+    }
+
+    showPage(Math.min(contributorPage, pageCount - 1));
+    panel.append(list);
+    if (pageCount > 1) {
+      for (const [button, name, step] of [[previous, 'Previous', -1], [next, 'Next', 1]]) {
+        button.type = 'button';
+        button.id = 'contributors-' + name.toLowerCase();
+        button.setAttribute('aria-label', name + ' contributors');
+        button.setAttribute('aria-controls', list.id);
+        button.addEventListener('click', () => showPage(contributorPage + step));
+      }
+      panel.append(el('div', 'org-contrib-nav', range, el('div', 'org-contrib-buttons', previous, next)));
+    }
+    return panel;
   }
 
   function directory(title, people, group, visibility, extraNote = null) {
@@ -545,6 +588,7 @@
     const founder = Object.assign({ login: 'ahmedez-zouine', name: 'Ahmed EZ-ZOUINE', url: 'https://github.com/ahmedez-zouine' }, data.founder);
     const graphs = document.getElementById('organization-breakdown');
     const community = document.getElementById('community-directory');
+    const focusedContributorControl = community?.querySelector('.org-contrib-nav button:focus')?.id;
     const expandedLanguages = graphs?.querySelector('details')?.open;
     graphs?.replaceChildren(...breakdown(data, repos));
     if (expandedLanguages && graphs?.querySelector('details')) graphs.querySelector('details').open = true;
@@ -566,6 +610,7 @@
     community?.replaceChildren(
       el('div', 'org-community-lead', founderSpotlight(founder), contributorsPanel(data.contributors || [], memberRoles)),
       el('div', 'org-directories' + (dirPanels.length === 2 ? ' is-two-col' : ''), ...dirPanels));
+    if (focusedContributorControl) document.getElementById(focusedContributorControl)?.focus({ preventScroll: true });
   }
 
   if (!Object.hasOwn(HTMLDetailsElement.prototype, 'name')) {
