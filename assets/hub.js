@@ -115,4 +115,11 @@
   window.addEventListener('resize', scheduleMark);
   window.addEventListener('activity:data', scheduleMark);
   markSection();
+
+  const visitorMapImg = document.querySelector('.visitor-map img');
+  if (visitorMapImg) {
+    const markUnavailable = () => visitorMapImg.closest('.visitor-map')?.classList.add('is-unavailable');
+    visitorMapImg.addEventListener('error', markUnavailable, {once: true});
+    if (visitorMapImg.complete && visitorMapImg.naturalWidth === 0) markUnavailable();
+  }
 })();
