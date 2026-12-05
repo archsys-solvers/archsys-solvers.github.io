@@ -392,25 +392,26 @@
       footer);
   }
 
-  const CONTRIBUTOR_PAGE_SIZE = 4;
-  let contributorPage = 0;
-
   function contributorsPanel(people, memberRoles) {
     const ranked = [...people].sort((a, b) => b.commits - a.commits || a.login.localeCompare(b.login));
     const total = ranked.reduce((sum, person) => sum + (person.commits || 0), 0);
     const badgeNote = total ? number.format(total) + ' commits' : 'All-time';
-    const panel = el('div', 'org-panel org-contrib-panel', panelTitle('Top contributors', badgeNote));
+    const head = el('div', 'org-panel-head org-dir-head',
+      el('div', 'org-dir-title-wrap',
+        el('h3', '', 'Top contributors'),
+        ranked.length ? el('span', 'org-count-pill', number.format(ranked.length)) : null),
+      el('span', 'org-panel-note', badgeNote));
+    const panel = el('div', 'org-panel org-contrib-panel', head);
     if (!ranked.length) {
-      contributorPage = 0;
       panel.append(el('p', 'org-empty', 'No contributors recorded.'));
       return panel;
     }
 
-    function contributorRow(person, idx) {
+    const rows = ranked.map((person, idx) => {
       const share = percent(person.commits, total);
       const fill = el('span');
-      fill.style.width = (total ? Math.max(2, 100 * person.commits / total) : 0) + '%';
-      fill.style.setProperty('--bar-i', String(idx));
+      fill.style.width = (total ? Math.max(3, 100 * person.commits / total) : 0) + '%';
+      fill.style.setProperty('--bar-i', String(Math.min(idx, 5)));
       const track = el('span', 'org-contrib-track', fill);
       track.setAttribute('aria-hidden', 'true');
       const commitLabel = number.format(person.commits) + (person.commits === 1 ? ' commit' : ' commits');
@@ -421,44 +422,19 @@
       const account = link(person.url, 'org-person-link', avatar(person), nameWrap);
       const filter = filterButton('Filter timeline by ' + person.login + ' (' + commitLabel + ', ' + share + ')',
         { author: person.login }, 'org-contrib-share',
-        el('span', 'org-contrib-count', commitLabel),
-        el('span', 'org-share', share),
-        track);
+        track,
+        el('span', 'org-contrib-count', number.format(person.commits)),
+        el('span', 'org-share', share));
       return el('li', 'org-contrib-row', account, filter);
-    }
+    });
 
-    const pageCount = Math.ceil(ranked.length / CONTRIBUTOR_PAGE_SIZE);
-    const list = el('ol', 'org-contributors');
+    const list = el('ol', 'org-contributors' + (ranked.length > 3 ? ' is-scrollable' : ''), ...rows);
     list.id = 'top-contributor-list';
-    const range = el('span', 'org-contrib-range');
-    range.setAttribute('aria-live', 'polite');
-    const previous = el('button', 'button', 'Previous');
-    const next = el('button', 'button', 'Next');
-
-    function showPage(page) {
-      if (page < 0 || page >= pageCount) return;
-      contributorPage = page;
-      const start = page * CONTRIBUTOR_PAGE_SIZE;
-      const end = Math.min(start + CONTRIBUTOR_PAGE_SIZE, ranked.length);
-      list.start = start + 1;
-      list.replaceChildren(...ranked.slice(start, end).map(contributorRow));
-      range.textContent = number.format(start + 1) + '-' + number.format(end) + ' of ' + number.format(ranked.length);
-      previous.setAttribute('aria-disabled', String(page === 0));
-      next.setAttribute('aria-disabled', String(page === pageCount - 1));
+    if (ranked.length > 3) {
+      list.tabIndex = 0;
+      list.setAttribute('aria-label', 'Top contributors');
     }
-
-    showPage(Math.min(contributorPage, pageCount - 1));
     panel.append(list);
-    if (pageCount > 1) {
-      for (const [button, name, step] of [[previous, 'Previous', -1], [next, 'Next', 1]]) {
-        button.type = 'button';
-        button.id = 'contributors-' + name.toLowerCase();
-        button.setAttribute('aria-label', name + ' contributors');
-        button.setAttribute('aria-controls', list.id);
-        button.addEventListener('click', () => showPage(contributorPage + step));
-      }
-      panel.append(el('div', 'org-contrib-nav', range, el('div', 'org-contrib-buttons', previous, next)));
-    }
     return panel;
   }
 
@@ -588,7 +564,7 @@
     const founder = Object.assign({ login: 'ahmedez-zouine', name: 'Ahmed EZ-ZOUINE', url: 'https://github.com/ahmedez-zouine' }, data.founder);
     const graphs = document.getElementById('organization-breakdown');
     const community = document.getElementById('community-directory');
-    const focusedContributorControl = community?.querySelector('.org-contrib-nav button:focus')?.id;
+    const prevContribScroll = document.getElementById('top-contributor-list')?.scrollTop || 0;
     const expandedLanguages = graphs?.querySelector('details')?.open;
     graphs?.replaceChildren(...breakdown(data, repos));
     if (expandedLanguages && graphs?.querySelector('details')) graphs.querySelector('details').open = true;
@@ -610,7 +586,8 @@
     community?.replaceChildren(
       el('div', 'org-community-lead', founderSpotlight(founder), contributorsPanel(data.contributors || [], memberRoles)),
       el('div', 'org-directories' + (dirPanels.length === 2 ? ' is-two-col' : ''), ...dirPanels));
-    if (focusedContributorControl) document.getElementById(focusedContributorControl)?.focus({ preventScroll: true });
+    const nextContribList = document.getElementById('top-contributor-list');
+    if (nextContribList && prevContribScroll) nextContribList.scrollTop = prevContribScroll;
   }
 
   if (!Object.hasOwn(HTMLDetailsElement.prototype, 'name')) {
