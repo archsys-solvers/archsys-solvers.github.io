@@ -331,6 +331,22 @@ h3 { font-family: var(--display); font-size: .9rem; line-height: 1.32; font-weig
 .period .icon { width: 16px; height: 16px; }
 .text-link { font-size: .875rem; font-weight: 500; text-decoration: none; }
 .text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.visitor-map {
+  display: block;
+  max-width: 42rem;
+  margin-inline: auto;
+  padding: clamp(6px, 1.5vw, 12px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.visitor-map:hover { border-color: #94a3b8; }
+.visitor-map img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
 .foot { border-top: 1px solid var(--line); background: var(--paper); }
 .foot-inner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px 24px; padding-block: 22px; }
 .foot-id, .foot-links { display: flex; align-items: center; gap: 12px; }
