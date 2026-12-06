@@ -177,7 +177,9 @@
     chart = el('div', compact ? 'org-language-chart org-compact-chart' : 'org-language-chart', bar, visible);
     if (!compact && legend.length > shown) {
       const rest = el('ul', 'org-language-legend', ...legend.slice(shown));
-      chart.append(disclosure('More languages (' + number.format(legend.length - shown) + ')', rest, 'org-more-languages'));
+      const moreLangs = disclosure('More languages (' + number.format(legend.length - shown) + ')', rest, 'org-more-languages', null, 'overview-breakdown');
+      moreLangs.dataset.breakdownKey = 'languages';
+      chart.append(moreLangs);
     }
     return chart;
   }
@@ -211,12 +213,15 @@
         el('span', 'org-rank-name', repo.name), mark, el('span', 'org-rank-value', textNumber(repo.commits_year)));
       return el('li', '', row);
     });
-    const visibleRows = rows.slice(0, 8);
+    const visibleLimit = 4;
+    const visibleRows = rows.slice(0, visibleLimit);
     const rankPanel = el('div', 'org-panel org-analytics', panelTitle('Commits by repository', 'Last 12 months'),
       visibleRows.length ? el('ul', 'org-rank-list', ...visibleRows) : el('p', 'org-empty', 'No public repositories.'));
-    if (rows.length > 8) {
-      rankPanel.append(disclosure('More repositories (' + number.format(rows.length - 8) + ')',
-        el('ul', 'org-rank-list', ...rows.slice(8)), 'org-more-languages'));
+    if (rows.length > visibleLimit) {
+      const moreRepos = disclosure('More repositories (' + number.format(rows.length - visibleLimit) + ')',
+        el('ul', 'org-rank-list', ...rows.slice(visibleLimit)), 'org-more-languages org-more-repos', null, 'overview-breakdown');
+      moreRepos.dataset.breakdownKey = 'repos';
+      rankPanel.append(moreRepos);
     }
     return [lang, rankPanel];
   }
@@ -565,9 +570,12 @@
     const graphs = document.getElementById('organization-breakdown');
     const community = document.getElementById('community-directory');
     const prevContribScroll = document.getElementById('top-contributor-list')?.scrollTop || 0;
-    const expandedLanguages = graphs?.querySelector('details')?.open;
+    const openBreakdownKey = graphs?.querySelector('details[open]')?.dataset.breakdownKey;
     graphs?.replaceChildren(...breakdown(data, repos));
-    if (expandedLanguages && graphs?.querySelector('details')) graphs.querySelector('details').open = true;
+    if (openBreakdownKey) {
+      const targetDetail = graphs?.querySelector(`details[data-breakdown-key="${CSS.escape(openBreakdownKey)}"]`);
+      if (targetDetail) targetDetail.open = true;
+    }
     directoryRepos = repos;
     renderRepositoryDirectory();
     const memberList = data.members || [];

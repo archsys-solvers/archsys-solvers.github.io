@@ -287,15 +287,10 @@
       const count = bins[b];
       const isPeak = count > 0 && count === maxBin;
 
-      ctx.fillStyle = '#f1f5f9';
-      ctx.beginPath();
-      ctx.roundRect(histLeft, y - barH / 2, barMaxW, barH, barH / 2);
-      ctx.fill();
-
       if (count > 0) {
         const w = Math.max(4, (count / maxBin) * barMaxW * ease);
         ctx.fillStyle = accentColor;
-        ctx.globalAlpha = isPeak ? 0.96 : 0.62;
+        ctx.globalAlpha = isPeak ? 0.94 : 0.58;
         ctx.beginPath();
         ctx.roundRect(histLeft, y - barH / 2, w, barH, barH / 2);
         ctx.fill();
@@ -338,21 +333,7 @@
     const visiblePoints = points.filter(p => !hidden.has(p.repo));
     layoutCollisions(visiblePoints, left, right, top, bottom);
 
-    // Subtle modular 6-hour horizontal bands on pure paper.
-    ctx.fillStyle = '#fafbfd';
-    for (const [hStart, hEnd] of [[0, 6], [12, 18]]) {
-      const yTop = bottom - (hEnd / 24) * (bottom - top);
-      const yBot = bottom - (hStart / 24) * (bottom - top);
-      ctx.fillRect(left, yTop, right - left, yBot - yTop);
-    }
-
     const weekly = range === 'week';
-    if (weekly) {
-      const column = (right - left) / 7;
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.55)';
-      for (const i of [1, 3, 5]) ctx.fillRect(left + i * column, top, column, bottom - top);
-    }
-
     const span = Math.max(1, winEnd - winStart);
     const ticks = [];
     if (weekly) {

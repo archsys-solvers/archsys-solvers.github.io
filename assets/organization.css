@@ -23,6 +23,7 @@
   gap: 12px;
 }
 
+#organization-breakdown,
 .org-community-lead {
   align-items: start;
 }
@@ -250,6 +251,10 @@
 
 .org-more-languages {
   margin-top: 8px;
+}
+
+.org-more-repos > .org-rank-list {
+  margin-top: 4px;
 }
 
 .org-rank-row,

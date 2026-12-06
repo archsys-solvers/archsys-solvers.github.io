@@ -155,23 +155,59 @@
     const maxBar = Math.max(1, ...buckets.map((b) => b.n));
     const positive = buckets.map((b) => b.n).filter(Boolean).sort((a, b) => a - b);
     const thresholds = [0.25, 0.55, 0.82].map((q) => positive[Math.floor(q * positive.length)] || 1);
+    const activeMean = positive.length ? positive.reduce((s, v) => s + v, 0) / positive.length : 0;
 
-    const smoothed = smoothSeries(buckets.map((b) => b.n), cfg.kernel);
-    const maxCurve = Math.max(0.001, ...smoothed);
-    const W = 1000, H = 100, top = 13, base = 96;
+    // 1:1 coordinate match with .telemetry-plot (height: 100px, padding-bottom: 4px -> base = 96).
+    const W = 1000, H = 100, top = 12, base = 96;
+    const maxBarRatio = (base - top) / base; // 0.875 of the 96px bar box -> top = 12 in 0..100 SVG space
+    const barFrac = (n) => (n > 0 ? Math.max(0.08, (n / maxBar) * maxBarRatio) : 0);
+    const totalCols = Math.max(1, buckets.length);
     const lastIdx = Math.max(1, buckets.length - 1);
-    const pts = smoothed.map((v, i) => [(i / lastIdx) * W, base - (v / maxCurve) * (base - top)]);
-    let line = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
-    for (let i = 1; i < pts.length; i++) {
-      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], mx = (x0 + x1) / 2;
-      line += ' C' + mx.toFixed(1) + ' ' + y0.toFixed(1) + ' ' + mx.toFixed(1) + ' ' + y1.toFixed(1) + ' ' + x1.toFixed(1) + ' ' + y1.toFixed(1);
+    const xAt = (i) => ((i + 0.5) / totalCols) * W;
+    const pts = buckets.map((b, i) => [xAt(i), base * (1 - barFrac(b.n))]);
+
+    // Fritsch-Carlson monotone cubic spline through the exact top of every event bar.
+    const secants = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      secants.push((pts[i + 1][1] - pts[i][1]) / Math.max(1e-3, pts[i + 1][0] - pts[i][0]));
     }
+    const tangents = pts.map((_, i) => {
+      if (!secants.length) return 0;
+      if (i === 0) return secants[0];
+      if (i === pts.length - 1) return secants[secants.length - 1];
+      return secants[i - 1] * secants[i] <= 0 ? 0 : (secants[i - 1] + secants[i]) / 2;
+    });
+    for (let i = 0; i < secants.length; i++) {
+      if (Math.abs(secants[i]) < 1e-6) {
+        tangents[i] = 0;
+        tangents[i + 1] = 0;
+      } else {
+        const a = tangents[i] / secants[i];
+        const b = tangents[i + 1] / secants[i];
+        const mag = Math.hypot(a, b);
+        if (mag > 3) {
+          const scale = 3 / mag;
+          tangents[i] = scale * a * secants[i];
+          tangents[i + 1] = scale * b * secants[i];
+        }
+      }
+    }
+
+    let line = 'M0 ' + pts[0][1].toFixed(1) + ' L' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+      const dx = (x1 - x0) / 3;
+      const c1y = Math.min(base, Math.max(top, y0 + tangents[i - 1] * dx));
+      const c2y = Math.min(base, Math.max(top, y1 - tangents[i] * dx));
+      line += ' C' + (x0 + dx).toFixed(1) + ' ' + c1y.toFixed(1) + ' ' + (x1 - dx).toFixed(1) + ' ' + c2y.toFixed(1) + ' ' + x1.toFixed(1) + ' ' + y1.toFixed(1);
+    }
+    line += ' L' + W + ' ' + pts[pts.length - 1][1].toFixed(1);
     const area = line + ' L' + W + ' ' + base + ' L0 ' + base + ' Z';
 
     const rulerTicks = [{ idx: 0, pct: 0, text: cfg.days > 200 ? shortMonthYear.format(dateOf(buckets[0].startStamp)) : shortDay.format(dateOf(buckets[0].startStamp)), kind: 'edge-start' }];
     let lastTickPct = 0;
     for (let idx = 1; idx < lastIdx; idx++) {
-      const pct = (idx / lastIdx) * 100;
+      const pct = ((idx + 0.5) / totalCols) * 100;
       if (pct < 12 || pct > 87) continue;
       const cur = dateOf(buckets[idx].startStamp);
       const prev = dateOf(buckets[idx - 1].startStamp);
@@ -199,14 +235,16 @@
     gridSvg.setAttribute('preserveAspectRatio', 'none');
     gridSvg.setAttribute('aria-hidden', 'true');
     const mid = ((top + base) / 2).toFixed(1);
+    const avgY = activeMean > 0 ? (base - (activeMean / maxBar) * (base - top)).toFixed(1) : null;
     const vGuides = rulerTicks.slice(1, -1).map((t) => {
-      const x = ((t.idx / lastIdx) * W).toFixed(1);
+      const x = xAt(t.idx).toFixed(1);
       const cls = t.kind === 'month' ? 'telemetry-guide-month' : 'telemetry-guide-v';
       return '<line class="' + cls + '" x1="' + x + '" y1="0" x2="' + x + '" y2="' + base + '"/>';
     }).join('');
     gridSvg.innerHTML = vGuides
       + '<line class="telemetry-guide-h" x1="0" y1="' + top + '" x2="' + W + '" y2="' + top + '"/>'
       + '<line class="telemetry-guide-h" x1="0" y1="' + mid + '" x2="' + W + '" y2="' + mid + '"/>'
+      + (avgY ? '<line class="telemetry-guide-avg" x1="0" y1="' + avgY + '" x2="' + W + '" y2="' + avgY + '"/>' : '')
       + '<line class="telemetry-baseline" x1="0" y1="' + base + '" x2="' + W + '" y2="' + base + '"/>';
 
     const curveSvg = document.createElementNS(ns, 'svg');
@@ -215,8 +253,8 @@
     curveSvg.setAttribute('preserveAspectRatio', 'none');
     curveSvg.setAttribute('aria-hidden', 'true');
     curveSvg.innerHTML = '<defs><linearGradient id="telemetry-emerald-fill" x1="0" y1="0" x2="0" y2="1">'
-      + '<stop offset="0" stop-color="#1e7e43" stop-opacity=".17"/>'
-      + '<stop offset="1" stop-color="#1e7e43" stop-opacity=".01"/></linearGradient></defs>'
+      + '<stop offset="0" stop-color="#18794e" stop-opacity=".11"/>'
+      + '<stop offset="1" stop-color="#18794e" stop-opacity="0"/></linearGradient></defs>'
       + '<path class="telemetry-area" d="' + area + '"/>'
       + '<path class="telemetry-line" d="' + line + '"/>';
 
@@ -225,8 +263,9 @@
     for (let i = 1; i < buckets.length; i++) if (buckets[i].n >= buckets[peakIdx].n) peakIdx = i;
     if (buckets[peakIdx]?.n > 0) {
       const peakDot = el('span', { class: 'telemetry-peak-dot' });
-      peakDot.style.left = ((peakIdx / lastIdx) * 100).toFixed(2) + '%';
+      peakDot.style.left = (((peakIdx + 0.5) / totalCols) * 100).toFixed(2) + '%';
       peakDot.style.top = (pts[peakIdx][1] / H * 100).toFixed(2) + '%';
+      peakDot.style.setProperty('--peak-p', (peakIdx / lastIdx).toFixed(3));
       curveLayer.append(peakDot);
     }
     const endDot = el('span', { class: 'telemetry-end-dot' });
@@ -240,12 +279,12 @@
     const activeStart = filters.day || buckets[lastIdx].start;
     buckets.forEach((b, idx) => {
       const level = b.n ? 1 + thresholds.filter((t) => b.n > t).length : 0;
-      const pct = b.n ? Math.max(13, Math.round((b.n / maxBar) * 76)) : 0;
+      const frac = barFrac(b.n);
       const selected = filters.day === b.start && (filters.dayEnd || filters.day) === b.end;
       const description = b.dateText + ' · ' + format.format(b.n) + (b.n === 1 ? ' event' : ' events');
       const bar = el('i', { class: 'telemetry-bar', 'data-level': level, 'aria-hidden': 'true' });
-      if (pct) bar.style.setProperty('--bar-h', pct + '%');
-      bar.style.setProperty('--i', String(idx));
+      if (frac) bar.style.setProperty('--bar-h', (frac * 100).toFixed(2) + '%');
+      bar.style.setProperty('--p', (idx / lastIdx).toFixed(3));
       const slot = el('button', {
         type: 'button', class: 'telemetry-slot',
         'data-day': b.start, 'data-end': b.end, 'data-label': b.dateText, 'data-n': b.n,
@@ -256,7 +295,10 @@
     });
 
     const unitLabel = cfg.step === 1 ? '/ day' : (cfg.step === 3 ? '/ 3d' : '/ wk');
-    const yLabel = el('span', { class: 'telemetry-ymax', 'aria-hidden': 'true' }, 'Peak ' + format.format(maxBar) + ' ' + unitLabel);
+    const yText = activeMean > 0
+      ? 'Peak ' + format.format(maxBar) + ' · Avg ' + activeMean.toFixed(1) + ' ' + unitLabel
+      : 'Peak ' + format.format(maxBar) + ' ' + unitLabel;
+    const yLabel = el('span', { class: 'telemetry-ymax', 'aria-hidden': 'true' }, yText);
     const plot = el('div', { class: 'telemetry-plot' }, gridSvg, curveLayer, bars);
     const stage = el('div', { class: 'telemetry-stage' }, yLabel, plot);
 
