@@ -676,11 +676,11 @@
   }
 
   const SHA = /^[a-f0-9]{40}$/i;
-  const SYNC_CACHE = 'archsys:sync:v7';
-  const SYNC_TTL = 300000;
-  const REPO_INTERVAL = 600000;
-  const MEMBERS_INTERVAL = 1800000;
-  const EVENTS_INTERVAL = 900000;
+  const SYNC_CACHE = 'archsys:sync:v8';
+  const REPO_INTERVAL = 180000;
+  const FOCUS_INTERVAL = 60000;
+  const MEMBERS_INTERVAL = 900000;
+  const EVENTS_INTERVAL = 180000;
   const COMMIT_STAT_LIMIT = 4;
   const BRANCH_SNAPSHOT = `https://raw.githubusercontent.com/${ORG}/${ORG}.github.io/main/data/activity.json`;
   const isPublished = location.origin === `https://${ORG}.github.io`;
@@ -706,12 +706,14 @@
   function commitEvent(raw, repo, branch) {
     const commit = raw.commit;
     if (!commit || !SHA.test(raw.sha)) return null;
+    const author = resolveCommitAuthor(raw, commit);
+    if (repo === ORG + '.github.io' && author?.login === 'github-actions[bot]') return null;
     const [title, ...body] = clean(commit.message).split('\n');
     return {
       type: 'commit', repo, sha: raw.sha, ref: raw.sha.slice(0, 7), branch, branches: branch ? [branch] : [],
       title: title || 'Commit', body: body.join('\n').trim(), is_merge: raw.parents?.length > 1,
       date: commit.committer?.date || commit.author?.date, url: orgUrl(repo) + '/commit/' + raw.sha,
-      author: resolveCommitAuthor(raw, commit),
+      author,
       additions: raw.stats?.additions, deletions: raw.stats?.deletions
     };
   }
@@ -720,6 +722,7 @@
     const repo = snapRepo.name;
     const root = '/repos/' + ORG + '/' + encodeURIComponent(repo);
     const histories = new Map();
+    const seenRaw = new Map();
     const found = [];
     let branches;
     try {
@@ -736,18 +739,29 @@
       const known = commitsBySha.get(repo + '/' + sha);
       if (!snapRepo.commit_sync_pending && known?.branches?.includes(name)) continue;
       if (!histories.has(sha)) {
-        if (snapRepo.commit_sync_pending) {
-          histories.set(sha, await githubPages(root + '/commits?sha=' + sha));
+        if (seenRaw.has(sha) && !snapRepo.commit_sync_pending) {
+          histories.set(sha, [seenRaw.get(sha)]);
+        } else if (snapRepo.commit_sync_pending) {
+          const all = await githubPages(root + '/commits?sha=' + sha);
+          for (const raw of all) if (raw?.sha) seenRaw.set(raw.sha, raw);
+          histories.set(sha, all);
         } else {
           const collected = [];
           for (let page = 1; ; page++) {
             const response = await githubResponse(`${root}/commits?sha=${sha}&per_page=100&page=${page}`);
             const batch = await response.json();
             if (!Array.isArray(batch)) throw Error('GitHub returned an invalid collection');
-            collected.push(...batch);
+            let hitKnown = false;
+            for (const raw of batch) {
+              collected.push(raw);
+              if (raw?.sha) {
+                if (seenRaw.has(raw.sha)) hitKnown = true;
+                seenRaw.set(raw.sha, raw);
+              }
+            }
             const tail = batch[batch.length - 1];
             const tailKnown = tail && commitsBySha.get(repo + '/' + tail.sha)?.branches?.includes(name);
-            if (tailKnown || !response.headers.get('Link')?.includes('rel="next"')) break;
+            if (hitKnown || tailKnown || !response.headers.get('Link')?.includes('rel="next"')) break;
           }
           histories.set(sha, collected);
         }
@@ -768,7 +782,7 @@
       const key = eventKey(event);
       const path = `/repos/${ORG}/${encodeURIComponent(event.repo)}/commits/${event.sha}?per_page=1`;
       try {
-        const response = await githubResponse(path, { cacheEtag: false });
+        const response = await githubResponse(path);
         const detail = await response.json();
         if (detail?.sha === event.sha && mergeLineChanges(event, detail.stats)) {
           const row = $('activity-list').querySelector(`[data-commit="${CSS.escape(key)}"]`);
@@ -839,9 +853,9 @@
       const number = p.number || (pr ? p.pull_request : p.issue)?.number;
       if (!Number.isSafeInteger(number) || number < 1) return [];
       const endpoint = path + (pr ? '/pulls/' : '/issues/') + number;
-      const raw = await github(endpoint);
-      if (pr && raw.head?.repo && raw.head.repo.private !== false) return [];
-      const item = ticket(raw, pr ? 'pr' : 'issue', repo);
+      const detail = await github(endpoint);
+      if (pr && detail.head?.repo && detail.head.repo.private !== false) return [];
+      const item = ticket(detail, pr ? 'pr' : 'issue', repo);
       if (pr) {
         let count = 0;
         for (let page = 1; ; page++) {
@@ -942,26 +956,36 @@
     window.dispatchEvent(new CustomEvent('activity:data', { detail: data }));
   }
 
-  function snapshotLabel() {
-    if (!data?.generated_at) return 'Snapshot loaded';
-    const stamp = Date.parse(data.generated_at);
+  function formatStampLabel(stamp) {
     return Number.isFinite(stamp) ? 'Updated ' + dayName.format(stamp) + ', ' + timeName.format(stamp) + ' UTC' : 'Snapshot loaded';
   }
 
-  function readSyncCache(stamp) {
-    try {
-      const raw = sessionStorage.getItem(SYNC_CACHE);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      return parsed?.base >= stamp && Date.now() - parsed.syncedAt < EVENTS_INTERVAL && validSnapshot(parsed.snapshot) ? parsed : null;
-    } catch { return null; }
+  function snapshotLabel() {
+    if (!data?.generated_at) return 'Snapshot loaded';
+    return formatStampLabel(Date.parse(data.generated_at));
   }
 
-  function writeSyncCache(label) {
-    try {
-      if (!baseStamp || !data) return;
-      sessionStorage.setItem(SYNC_CACHE, JSON.stringify({ base: baseStamp, syncedAt: Date.now(), label, snapshot: data }));
-    } catch { /* storage unavailable */ }
+  function readSyncCache(stamp) {
+    for (const store of [localStorage, sessionStorage]) {
+      try {
+        const raw = store.getItem(SYNC_CACHE);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed?.base >= stamp && validSnapshot(parsed.snapshot)) return parsed;
+      } catch { /* storage unavailable */ }
+    }
+    return null;
+  }
+
+  function writeSyncCache(label, syncedAt = Date.now()) {
+    if (!baseStamp || !data) return;
+    const payload = JSON.stringify({ base: baseStamp, syncedAt, label, snapshot: data });
+    for (const store of [localStorage, sessionStorage]) {
+      try {
+        store.setItem(SYNC_CACHE, payload);
+        return;
+      } catch { /* quota or storage unavailable */ }
+    }
   }
 
   function snapshotChanged() {
@@ -979,7 +1003,13 @@
   }
 
   async function fetchSnapshot(url = 'data/activity.json') {
-    const response = await fetch(url, { cache: 'no-cache', credentials: 'omit', signal: AbortSignal.timeout(10000) });
+    const sameOrigin = !/^https?:/i.test(url);
+    const response = await fetch(url, {
+      cache: 'no-cache',
+      mode: 'cors',
+      credentials: sameOrigin ? 'same-origin' : 'omit',
+      signal: AbortSignal.timeout(10000),
+    });
     if (!response.ok) throw Error('Snapshot unavailable');
     const snapshot = await response.json();
     if (!validSnapshot(snapshot)) throw Error('Invalid snapshot');
@@ -992,7 +1022,22 @@
   }
 
   async function refreshSnapshot(manual) {
-    const latest = await (isPublished ? fetchBranchSnapshot(manual).catch(() => fetchSnapshot()) : fetchSnapshot());
+    const revision = manual ? Date.now() : Math.floor(Date.now() / 60000);
+    const localUrl = `data/activity.json?v=${revision}`;
+    let latest;
+    if (isPublished) {
+      const [pagesSnap, branchSnap] = await Promise.allSettled([
+        fetchSnapshot(localUrl),
+        manual ? fetchBranchSnapshot(true) : Promise.reject(Error('skip')),
+      ]);
+      const a = pagesSnap.status === 'fulfilled' ? pagesSnap.value : null;
+      const b = branchSnap.status === 'fulfilled' ? branchSnap.value : null;
+      latest = a && b
+        ? (Date.parse(b.generated_at) > Date.parse(a.generated_at) ? b : a)
+        : (a || b || await fetchBranchSnapshot(false));
+    } else {
+      latest = await fetchSnapshot(localUrl);
+    }
     if (Date.parse(latest.generated_at) <= Date.parse(baseStamp)) return false;
     const repoIds = new Map(data.repos.map(repo => [repo.name, repo.id]));
     const matchingRepos = new Set(latest.repos.filter(repo => Number.isSafeInteger(repo.id) && repoIds.get(repo.name) === repo.id)
@@ -1128,26 +1173,42 @@
     if (changed) publish();
   }
 
-  async function refreshEvents(live, commitsBySha) {
+  async function refreshEvents(live, commitsBySha, syncedRepos) {
     const response = await githubResponse(`/orgs/${ORG}/events?per_page=100`);
     const events = await response.json();
     if (!Array.isArray(events)) throw Error('GitHub returned an invalid event collection');
     eventsDue = Date.now() + Math.max(EVENTS_INTERVAL, Number(response.headers.get('X-Poll-Interval')) * 1000 || 0);
     const names = new Map([...live.values()].map(repo => [repo.full_name.toLowerCase(), repo]));
-    for (const event of events.reverse()) {
+    const processedTickets = new Set();
+    const ordered = [...events].reverse();
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const ev = ordered[i];
+      if (ev.type === 'PullRequestEvent' || ev.type === 'IssuesEvent') {
+        const pr = ev.type === 'PullRequestEvent';
+        const num = ev.payload?.number || (pr ? ev.payload?.pull_request : ev.payload?.issue)?.number;
+        const key = `${ev.repo?.name?.toLowerCase()}/${ev.type}/${num}`;
+        if (processedTickets.has(key)) ordered[i] = { ...ev, _skipDuplicateTicket: true };
+        else if (num) processedTickets.add(key);
+      }
+    }
+    for (const event of ordered) {
       if (event.public !== true || event.created_at <= data.generated_at || seen.has(event.id)) continue;
+      if (event._skipDuplicateTicket) {
+        seen.add(event.id);
+        continue;
+      }
       const repo = names.get(event.repo?.name?.toLowerCase());
       if (!repo || (event.repo.id != null && event.repo.id !== repo.id)) continue;
       const ref = event.payload?.ref;
       const known = commitsBySha.get(`${repo.name}/${event.payload?.head}`);
-      const knownPush = event.type === 'PushEvent' && ref?.startsWith('refs/heads/')
-        && known?.branches?.includes(clean(ref.slice('refs/heads/'.length)));
+      const knownPush = event.type === 'PushEvent' && (syncedRepos?.has(repo.name) || (ref?.startsWith('refs/heads/')
+        && known?.branches?.includes(clean(ref.slice('refs/heads/'.length)))));
       if (!knownPush) {
         try {
           const updates = await fromPublicEvent(event, repo.name);
           if (mergeUpdates(updates)) snapshotChanged();
         } catch (error) {
-          if (error.message !== '404' && error.message !== '410') throw error;
+          if (!['404', '409', '410', '422'].includes(error.message)) throw error;
         }
       }
       seen.add(event.id);
@@ -1162,8 +1223,9 @@
     lastAttempt = Date.now();
     syncing = button.disabled = true;
     button.setAttribute('aria-busy', 'true');
-    if (manual) status.textContent = 'Checking GitHub';
+    status.textContent = manual ? 'Checking GitHub' : 'Syncing...';
     let failure;
+    let coreSynced = false;
     let snapshotUpdated = false;
     const onFailure = error => { if (!failure || error.message === 'rate') failure = error; };
     const saved = checkSnapshot ? refreshSnapshot(manual).then(updated => { snapshotUpdated = Boolean(updated); }).catch(onFailure) : null;
@@ -1171,7 +1233,7 @@
       const [reposResult] = await Promise.allSettled([
         githubPages(`/orgs/${ORG}/repos?type=public&sort=full_name`), saved,
       ]);
-      const members = Date.now() >= membersDue ? refreshPublicMembers().catch(onFailure) : null;
+      const members = (manual || Date.now() >= membersDue) ? refreshPublicMembers().catch(onFailure) : null;
       try {
         if (reposResult.status === 'rejected') throw reposResult.reason;
         const live = new Map(reposResult.value.filter(isPublicRepo).map(repo => [repo.name, repo]));
@@ -1180,12 +1242,15 @@
         const commitsBySha = new Map(data.events.filter(event => event.type === 'commit').map(event => [`${event.repo}/${event.sha}`, event]));
         const pending = data.repos.filter(repo => repo.commit_sync_pending || (live.get(repo.name)?.pushed_at || '') > (repo.pushed_at || ''))
           .sort((a, b) => (live.get(b.name)?.pushed_at || '').localeCompare(live.get(a.name)?.pushed_at || ''));
+        const syncedRepos = new Set();
+        let pendingAllOk = true;
         for (const repo of pending) {
           try {
             const commits = await syncRepoCommits(repo, commitsBySha);
             const rawRepo = live.get(repo.name);
             repo.pushed_at = rawRepo.pushed_at;
             repo.commit_sync_pending = false;
+            syncedRepos.add(repo.name);
             if (rawRepo.language || Object.keys(repo.languages || {}).length > 0) {
               repo.language_sync_pending = true;
             }
@@ -1196,14 +1261,16 @@
               snapshotChanged();
             } else publish();
           } catch (error) {
+            pendingAllOk = false;
             onFailure(error);
             if (error.message === 'rate') break;
           }
         }
+        coreSynced = pendingAllOk;
         if ((manual && pending.length > 0) || Date.now() >= eventsDue) {
           await Promise.all([
             refreshOrgStats().catch(onFailure),
-            refreshEvents(live, commitsBySha).catch(onFailure),
+            refreshEvents(live, commitsBySha, syncedRepos).catch(onFailure),
           ]);
         }
         await refreshCommitStats(live);
@@ -1225,14 +1292,16 @@
       } finally { await members; }
     } catch (error) { onFailure(error); }
     finally {
-      const checkedLabel = 'Synced at ' + timeName.format(Date.now()) + ' UTC';
-      if (!failure) {
-        writeSyncCache(checkedLabel);
+      const now = Date.now();
+      const checkedLabel = formatStampLabel(now);
+      if (!failure || (coreSynced && failure.message !== 'rate')) {
+        writeSyncCache(checkedLabel, now);
         status.textContent = checkedLabel;
       } else if (snapshotUpdated || !manual) {
-        status.textContent = snapshotLabel();
+        const prev = readSyncCache(baseStamp);
+        status.textContent = prev?.label || snapshotLabel();
       } else if (failure.message === 'rate') {
-        const resetNote = retryAt > Date.now() ? ' (resets ' + timeName.format(retryAt) + ' UTC)' : '';
+        const resetNote = retryAt > now ? ' (resets ' + timeName.format(retryAt) + ' UTC)' : '';
         status.textContent = 'API limit reached' + resetNote + ' · ' + snapshotLabel().toLowerCase();
       } else {
         status.textContent = 'Sync unavailable · ' + snapshotLabel().toLowerCase();
@@ -1257,6 +1326,7 @@
       cached = readSyncCache(snapshot.generated_at);
       baseStamp = cached?.base || snapshot.generated_at;
       data = cached?.snapshot || snapshot;
+      if (data.members?.length) membersDue = Date.now() + MEMBERS_INTERVAL;
       buildFeed();
       buildCalendar(true);
       publish();
@@ -1268,7 +1338,7 @@
       $('activity-feed').replaceChildren(el('p', { class: 'activity-empty' }, 'The activity snapshot could not be loaded. Select Sync now to retry.'));
     } finally { loading = button.disabled = false; }
     lastAttempt = cached?.syncedAt || 0;
-    if (data && Date.now() - lastAttempt > SYNC_TTL) void synchronize(false, isPublished);
+    if (data && Date.now() >= retryAt) void synchronize(false, isPublished);
   }
 
   $('sync-now').addEventListener('click', () => { void synchronize(true); });
@@ -1296,8 +1366,8 @@
     if (data && !document.hidden && navigator.onLine && Date.now() - lastAttempt >= interval) void synchronize();
   }
   window.setInterval(syncIfDue, 60000);
-  window.addEventListener('focus', () => syncIfDue(REPO_INTERVAL));
-  window.addEventListener('online', () => syncIfDue(REPO_INTERVAL));
-  document.addEventListener('visibilitychange', () => syncIfDue(REPO_INTERVAL));
+  window.addEventListener('focus', () => syncIfDue(FOCUS_INTERVAL));
+  window.addEventListener('online', () => syncIfDue(FOCUS_INTERVAL));
+  document.addEventListener('visibilitychange', () => syncIfDue(FOCUS_INTERVAL));
   void load();
 })();
