@@ -17,11 +17,11 @@
   <link rel="stylesheet"
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap">
   <link rel="preload" href="data/activity.json" as="fetch" crossorigin="anonymous">
-  <link rel="stylesheet" href="assets/activity.css?v=38">
+  <link rel="stylesheet" href="assets/activity.css?v=39">
   <link rel="stylesheet" href="assets/feed.css?v=37">
   <link rel="stylesheet" href="assets/organization.css?v=37">
   <script defer src="assets/hub.js?v=38"></script>
-  <script defer src="assets/commit-chart.js?v=38"></script>
+  <script defer src="assets/commit-chart.js?v=39"></script>
   <script defer src="assets/organization.js?v=37"></script>
   <script defer src="assets/activity.js?v=38"></script>
 </head>
@@ -155,6 +155,7 @@
             <div class="commit-graph">
               <div class="commit-graph-meta">
                 <div class="commit-metric"><strong id="commit-chart-count">...</strong><span>commits</span></div>
+                <div class="calendar-kpis commit-kpis" id="commit-kpis" aria-live="polite"></div>
                 <p id="commit-chart-dates">Loading public history</p>
               </div>
               <div class="commit-chart-frame" id="commit-chart-frame">

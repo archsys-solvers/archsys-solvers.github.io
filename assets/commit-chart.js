@@ -34,18 +34,19 @@
   const DAY = 86_400_000;
   const PRIMARY_LIMIT = 6;
 
-  // Classic crisp scientific palette matching the site's cobalt, teal, amber, and slate colors on white paper.
+  // Calm, simple cool-spectrum palette (cobalt, teal, sky, and slate) on crisp white paper.
   const REPO_COLORS = {
     'cve2-custom-isa-extension': '#2055c5',
-    'data-oriented-solver': '#1f7a5c',
-    'cpu-gpu-portability-analyzer': '#c26a2d',
-    'archsys-solvers.github.io': '#387ea2',
-    '.github': '#64748b',
-    'Frac2L': '#b84a62'
+    'data-oriented-solver': '#0f766e',
+    'cpu-gpu-portability-analyzer': '#3b82f6',
+    'recir-contributing-meta': '#475569',
+    'archsys-solvers.github.io': '#0284c7',
+    '.github': '#94a3b8',
+    'Frac2L': '#15803d'
   };
   const PALETTE = [
-    '#2055c5', '#1f7a5c', '#c26a2d', '#387ea2', '#64748b', '#b84a62',
-    '#4f6d9a', '#487a51', '#a67538', '#775ba5', '#588b8a', '#9e5447'
+    '#2055c5', '#0f766e', '#3b82f6', '#475569', '#0284c7', '#94a3b8',
+    '#15803d', '#4f6d9a', '#0d9488', '#334155', '#2563eb', '#64748b'
   ];
 
   const colorCache = new Map(Object.entries(REPO_COLORS));
@@ -257,168 +258,61 @@
     }
   }
 
-  function drawMoonIcon(cx, cy) {
-    ctx.save();
-    ctx.strokeStyle = '#4f6585';
-    ctx.lineWidth = 1.35;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    const r = 4.5;
-    const a1 = 0.28 * Math.PI;
-    const a2 = 1.48 * Math.PI;
-    ctx.arc(cx - 1, cy + 0.4, r, a1, a2, false);
-    ctx.quadraticCurveTo(
-      cx - 2.2,
-      cy - 0.1,
-      cx - 1 + r * Math.cos(a1),
-      cy + 0.4 + r * Math.sin(a1)
-    );
-    ctx.closePath();
-    ctx.stroke();
-    ctx.lineWidth = 1.15;
-    ctx.beginPath();
-    ctx.moveTo(cx + 2.5, cy - 4.1);
-    ctx.lineTo(cx + 5.1, cy - 4.1);
-    ctx.lineTo(cx + 2.5, cy - 1.4);
-    ctx.lineTo(cx + 5.1, cy - 1.4);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  function drawSleepBand(left, right, top, bottom, visiblePoints) {
-    const y10 = Math.round(bottom - (10 / 24) * (bottom - top)) + 0.5;
-    const bandH = bottom - y10;
-    if (bandH < 24) return y10;
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(left, y10, right - left, bandH);
-    ctx.clip();
-
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
-    ctx.fillRect(left, y10, right - left, bandH);
-
-    ctx.beginPath();
-    const step = 11;
-    for (let x = left - bandH; x < right + bandH; x += step) {
-      ctx.moveTo(x, bottom);
-      ctx.lineTo(x + bandH, y10);
+  function drawHourlyProfile(divX, histLeft, right, top, bottom, activePoints, accentColor) {
+    const bins = new Array(12).fill(0);
+    for (const p of activePoints) {
+      const idx = Math.min(11, Math.max(0, Math.floor(p.hour / 2)));
+      bins[idx] += 1;
     }
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-    ctx.stroke();
-    ctx.restore();
+    const maxBin = Math.max(1, ...bins);
 
     ctx.save();
     ctx.beginPath();
-    ctx.setLineDash([4, 4]);
-    ctx.moveTo(left, y10);
-    ctx.lineTo(right, y10);
+    ctx.moveTo(divX, top);
+    ctx.lineTo(divX, bottom);
     ctx.lineWidth = 1;
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = '#e6ecf4';
     ctx.stroke();
-    ctx.restore();
 
-    const plotW = right - left;
-    if (plotW < 210) return y10;
+    const barMaxW = Math.max(24, right - histLeft - 26);
+    const barH = 5.5;
+    const ease = animProgress >= 1 ? 1 : 1 - (1 - animProgress) ** 3;
 
-    const sleepCount = visiblePoints.filter(p => p.hour < 10).length;
-    const showTail = plotW >= 470;
-    const labelMain = 'Sleep time';
-    const labelHours = '00:00 to 10:00';
-    const labelTail = showTail ? (sleepCount > 0 ? 'low-power mode (mostly)' : 'low-power mode') : '';
-    const sep = ' · ';
+    ctx.font = '400 10px "JetBrains Mono", ui-monospace, Menlo, monospace';
+    ctx.textBaseline = 'middle';
 
-    const fontMain = '500 11px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-    const fontMono = '500 10.5px "JetBrains Mono", ui-monospace, Menlo, monospace';
-    const fontTail = '400 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+    for (let b = 0; b < 12; b++) {
+      const midHr = b * 2 + 1;
+      const y = bottom - (midHr / 24) * (bottom - top);
+      const count = bins[b];
+      const isPeak = count > 0 && count === maxBin;
 
-    ctx.save();
-    ctx.font = fontMain;
-    const wMain = ctx.measureText(labelMain).width;
-    const wSep1 = ctx.measureText(sep).width;
-    ctx.font = fontMono;
-    const wHours = ctx.measureText(labelHours).width;
-    let wTailPart = 0;
-    let wSep2 = 0;
-    if (labelTail) {
-      ctx.font = fontTail;
-      wSep2 = ctx.measureText(sep).width;
-      wTailPart = ctx.measureText(labelTail).width;
-    }
+      ctx.fillStyle = '#f1f5f9';
+      ctx.beginPath();
+      ctx.roundRect(histLeft, y - barH / 2, barMaxW, barH, barH / 2);
+      ctx.fill();
 
-    const iconSpace = 18;
-    const padX = 11;
-    const pillH = 22;
-    const pillW = Math.min(plotW - 16, Math.ceil(padX * 2 + iconSpace + wMain + wSep1 + wHours + wSep2 + wTailPart));
-    const pillY = Math.round(bottom - (6.65 / 24) * (bottom - top));
+      if (count > 0) {
+        const w = Math.max(4, (count / maxBin) * barMaxW * ease);
+        ctx.fillStyle = accentColor;
+        ctx.globalAlpha = isPeak ? 0.96 : 0.62;
+        ctx.beginPath();
+        ctx.roundRect(histLeft, y - barH / 2, w, barH, barH / 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
 
-    const sleepDots = visiblePoints.filter(p => p.hour >= 4.2 && p.hour <= 9.2);
-    let bestX = left + plotW * 0.5;
-    if (sleepDots.length) {
-      let bestScore = -Infinity;
-      for (const frac of [0.5, 0.62, 0.38, 0.72, 0.28]) {
-        const cx = Math.min(right - pillW / 2 - 10, Math.max(left + pillW / 2 + 10, left + plotW * frac));
-        let minDist = Infinity;
-        for (const d of sleepDots) {
-          const dx = Math.max(0, Math.abs(d.px - cx) - pillW / 2);
-          const dy = Math.abs(d.py - pillY);
-          minDist = Math.min(minDist, Math.hypot(dx, dy * 1.8));
-        }
-        const score = minDist - Math.abs(frac - 0.5) * 14;
-        if (score > bestScore) {
-          bestScore = score;
-          bestX = cx;
-        }
+        ctx.font = (isPeak ? '600 ' : '400 ') + '10px "JetBrains Mono", ui-monospace, Menlo, monospace';
+        ctx.fillStyle = isPeak ? '#111827' : '#64748b';
+        ctx.textAlign = 'right';
+        ctx.fillText(String(count), right, y + 0.5);
       }
     }
 
-    const boxX = Math.round(bestX - pillW / 2) + 0.5;
-    const boxY = Math.round(pillY - pillH / 2) + 0.5;
-
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.04)';
-    ctx.shadowBlur = 6;
-    ctx.shadowOffsetY = 1;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.93)';
-    ctx.strokeStyle = '#d5dfec';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(boxX, boxY, pillW, pillH, 11);
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    ctx.stroke();
-
-    drawMoonIcon(boxX + padX + 5, pillY);
-
-    let cursorX = boxX + padX + iconSpace;
+    ctx.font = '500 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = '#64748b';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-
-    ctx.font = fontMain;
-    ctx.fillStyle = '#334155';
-    ctx.fillText(labelMain, cursorX, pillY + 0.5);
-    cursorX += wMain;
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText(sep, cursorX, pillY + 0.5);
-    cursorX += wSep1;
-
-    ctx.font = fontMono;
-    ctx.fillStyle = '#475569';
-    ctx.fillText(labelHours, cursorX, pillY + 0.5);
-    cursorX += wHours;
-
-    if (labelTail) {
-      ctx.font = fontTail;
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText(sep, cursorX, pillY + 0.5);
-      cursorX += wSep2;
-      ctx.fillStyle = '#64748b';
-      ctx.fillText(labelTail, cursorX, pillY + 0.5);
-    }
+    ctx.fillText('By UTC hour', histLeft, bottom + 15);
     ctx.restore();
-    return y10;
   }
 
   function draw() {
@@ -433,8 +327,10 @@
     ctx.setTransform(pw / width, 0, 0, ph / height, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
+    const showProfile = width >= 680;
     const left = 42;
-    const right = width - 10;
+    const fullRight = width - 8;
+    const right = showProfile ? width - 134 : width - 10;
     const top = 10;
     const bottom = height - 26;
     if (right <= left || bottom <= top) return;
@@ -442,10 +338,18 @@
     const visiblePoints = points.filter(p => !hidden.has(p.repo));
     layoutCollisions(visiblePoints, left, right, top, bottom);
 
+    // Subtle modular 6-hour horizontal bands on pure paper.
+    ctx.fillStyle = '#fafbfd';
+    for (const [hStart, hEnd] of [[0, 6], [12, 18]]) {
+      const yTop = bottom - (hEnd / 24) * (bottom - top);
+      const yBot = bottom - (hStart / 24) * (bottom - top);
+      ctx.fillRect(left, yTop, right - left, yBot - yTop);
+    }
+
     const weekly = range === 'week';
     if (weekly) {
       const column = (right - left) / 7;
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.55)';
       for (const i of [1, 3, 5]) ctx.fillRect(left + i * column, top, column, bottom - top);
     }
 
@@ -456,27 +360,26 @@
         if (width >= 420 || i % 2 === 0) ticks.push({frac: (i + .5) / 7, stamp: winStart + i * DAY, isEnd: i === 6});
       }
     } else {
-      const tickCount = width < 380 ? 3 : width < 600 ? 5 : 7;
+      const tickCount = (right - left) < 340 ? 3 : (right - left) < 540 ? 5 : 7;
       for (let i = 0; i < tickCount - 1; i++) {
         const frac = i / (tickCount - 1);
         const xPos = left + frac * (right - left);
-        if (right - xPos >= 78 || i === 0) {
+        if (right - xPos >= 74 || i === 0) {
           ticks.push({frac, stamp: winStart + frac * span, isEnd: false});
         }
       }
       ticks.push({frac: 1, stamp: winEnd, isEnd: true});
     }
 
-    const y10 = Math.round(bottom - (10 / 24) * (bottom - top)) + 0.5;
     if (!weekly) {
       ctx.beginPath();
       for (const t of ticks) {
         const xPos = Math.round(left + t.frac * (right - left)) + 0.5;
         ctx.moveTo(xPos, top);
-        ctx.lineTo(xPos, y10);
+        ctx.lineTo(xPos, bottom);
       }
       ctx.lineWidth = 1;
-      ctx.strokeStyle = '#f3f6fa';
+      ctx.strokeStyle = '#f2f5f9';
       ctx.stroke();
     }
 
@@ -489,20 +392,11 @@
       ctx.moveTo(left, y);
       ctx.lineTo(right, y);
       ctx.lineWidth = 1;
-      ctx.strokeStyle = hr === 0 ? '#d5dce4' : (hr === 6 ? 'rgba(203, 213, 225, 0.45)' : '#edf1f6');
+      ctx.strokeStyle = hr === 0 ? '#d5dce4' : '#edf2f7';
       ctx.stroke();
-      ctx.fillStyle = hr === 6 ? '#7c8ba1' : '#64748b';
+      ctx.fillStyle = '#64748b';
       ctx.fillText(String(hr).padStart(2, '0') + ':00', left - 8, y);
     }
-
-    drawSleepBand(left, right, top, bottom, visiblePoints);
-
-    ctx.beginPath();
-    ctx.moveTo(left, bottom);
-    ctx.lineTo(right, bottom);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = '#d5dce4';
-    ctx.stroke();
 
     const useMonth = range === 'all' && span >= 120 * DAY;
     ticks.forEach((t, idx) => {
@@ -520,6 +414,12 @@
       const label = (useMonth && !t.isEnd ? fmtMonth : fmtDay)(t.stamp);
       ctx.fillText(label, xPos, bottom + 15);
     });
+
+    if (showProfile) {
+      const profilePoints = spotlightRepo ? visiblePoints.filter(p => p.repo === spotlightRepo) : visiblePoints;
+      const profileColor = spotlightRepo ? repoColor(spotlightRepo) : '#2055c5';
+      drawHourlyProfile(right + 16, right + 30, fullRight, top, bottom, profilePoints, profileColor);
+    }
 
     const cur = activePoint();
 
@@ -657,15 +557,47 @@
     tip.style.top = `${p.py}px`;
   }
 
+  function renderKpis(scopedPoints) {
+    const kpiBox = byId('commit-kpis');
+    if (!kpiBox) return;
+    if (!scopedPoints.length) {
+      kpiBox.replaceChildren();
+      return;
+    }
+    const activeDays = new Set(scopedPoints.map(p => isoDay(p.stamp))).size;
+    const activeRepos = new Set(scopedPoints.map(p => p.repo)).size;
+    const bins = new Array(12).fill(0);
+    for (const p of scopedPoints) bins[Math.min(11, Math.max(0, Math.floor(p.hour / 2)))] += 1;
+    let peakIdx = 0;
+    for (let i = 1; i < 12; i++) if (bins[i] > bins[peakIdx]) peakIdx = i;
+    const peakWindow = `${String(peakIdx * 2).padStart(2, '0')}:00 to ${String(peakIdx * 2 + 2).padStart(2, '0')}:00`;
+
+    const makeItem = (val, label, flip = false) => {
+      const span = document.createElement('span');
+      span.className = 'calendar-kpi';
+      const strong = document.createElement('strong');
+      strong.textContent = val;
+      if (flip) span.append(label + ' ', strong);
+      else span.append(strong, ' ' + label);
+      return span;
+    };
+    kpiBox.replaceChildren(
+      makeItem(number.format(activeDays), activeDays === 1 ? 'active day' : 'active days'),
+      makeItem(number.format(activeRepos), activeRepos === 1 ? 'active repo' : 'active repos'),
+      makeItem(peakWindow, 'peak', true)
+    );
+  }
+
   function updateSummary() {
     if (pinnedPoint && hidden.has(pinnedPoint.repo)) pinnedPoint = null;
     const cur = activePoint();
     const shownCur = cur && !hidden.has(cur.repo) ? cur : null;
     const visiblePoints = points.filter(p => !hidden.has(p.repo));
-    const displayedCount = spotlightRepo
-      ? visiblePoints.filter(p => p.repo === spotlightRepo).length
-      : visiblePoints.length;
-    byId('commit-chart-count').textContent = number.format(displayedCount);
+    const scopedPoints = spotlightRepo
+      ? visiblePoints.filter(p => p.repo === spotlightRepo)
+      : visiblePoints;
+    byId('commit-chart-count').textContent = number.format(scopedPoints.length);
+    renderKpis(scopedPoints);
     renderDateSpan(byId('commit-chart-dates'), winStart, winEnd, shownCur ? shownCur.stamp : null);
 
     if (resetBtn) resetBtn.hidden = hidden.size === 0;
