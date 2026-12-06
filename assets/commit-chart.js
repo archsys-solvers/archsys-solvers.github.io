@@ -257,6 +257,170 @@
     }
   }
 
+  function drawMoonIcon(cx, cy) {
+    ctx.save();
+    ctx.strokeStyle = '#4f6585';
+    ctx.lineWidth = 1.35;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    const r = 4.5;
+    const a1 = 0.28 * Math.PI;
+    const a2 = 1.48 * Math.PI;
+    ctx.arc(cx - 1, cy + 0.4, r, a1, a2, false);
+    ctx.quadraticCurveTo(
+      cx - 2.2,
+      cy - 0.1,
+      cx - 1 + r * Math.cos(a1),
+      cy + 0.4 + r * Math.sin(a1)
+    );
+    ctx.closePath();
+    ctx.stroke();
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.moveTo(cx + 2.5, cy - 4.1);
+    ctx.lineTo(cx + 5.1, cy - 4.1);
+    ctx.lineTo(cx + 2.5, cy - 1.4);
+    ctx.lineTo(cx + 5.1, cy - 1.4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSleepBand(left, right, top, bottom, visiblePoints) {
+    const y10 = Math.round(bottom - (10 / 24) * (bottom - top)) + 0.5;
+    const bandH = bottom - y10;
+    if (bandH < 24) return y10;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, y10, right - left, bandH);
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+    ctx.fillRect(left, y10, right - left, bandH);
+
+    ctx.beginPath();
+    const step = 11;
+    for (let x = left - bandH; x < right + bandH; x += step) {
+      ctx.moveTo(x, bottom);
+      ctx.lineTo(x + bandH, y10);
+    }
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.moveTo(left, y10);
+    ctx.lineTo(right, y10);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.stroke();
+    ctx.restore();
+
+    const plotW = right - left;
+    if (plotW < 210) return y10;
+
+    const sleepCount = visiblePoints.filter(p => p.hour < 10).length;
+    const showTail = plotW >= 470;
+    const labelMain = 'Sleep time';
+    const labelHours = '00:00 to 10:00';
+    const labelTail = showTail ? (sleepCount > 0 ? 'low-power mode (mostly)' : 'low-power mode') : '';
+    const sep = ' · ';
+
+    const fontMain = '500 11px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+    const fontMono = '500 10.5px "JetBrains Mono", ui-monospace, Menlo, monospace';
+    const fontTail = '400 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+
+    ctx.save();
+    ctx.font = fontMain;
+    const wMain = ctx.measureText(labelMain).width;
+    const wSep1 = ctx.measureText(sep).width;
+    ctx.font = fontMono;
+    const wHours = ctx.measureText(labelHours).width;
+    let wTailPart = 0;
+    let wSep2 = 0;
+    if (labelTail) {
+      ctx.font = fontTail;
+      wSep2 = ctx.measureText(sep).width;
+      wTailPart = ctx.measureText(labelTail).width;
+    }
+
+    const iconSpace = 18;
+    const padX = 11;
+    const pillH = 22;
+    const pillW = Math.min(plotW - 16, Math.ceil(padX * 2 + iconSpace + wMain + wSep1 + wHours + wSep2 + wTailPart));
+    const pillY = Math.round(bottom - (6.65 / 24) * (bottom - top));
+
+    const sleepDots = visiblePoints.filter(p => p.hour >= 4.2 && p.hour <= 9.2);
+    let bestX = left + plotW * 0.5;
+    if (sleepDots.length) {
+      let bestScore = -Infinity;
+      for (const frac of [0.5, 0.62, 0.38, 0.72, 0.28]) {
+        const cx = Math.min(right - pillW / 2 - 10, Math.max(left + pillW / 2 + 10, left + plotW * frac));
+        let minDist = Infinity;
+        for (const d of sleepDots) {
+          const dx = Math.max(0, Math.abs(d.px - cx) - pillW / 2);
+          const dy = Math.abs(d.py - pillY);
+          minDist = Math.min(minDist, Math.hypot(dx, dy * 1.8));
+        }
+        const score = minDist - Math.abs(frac - 0.5) * 14;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = cx;
+        }
+      }
+    }
+
+    const boxX = Math.round(bestX - pillW / 2) + 0.5;
+    const boxY = Math.round(pillY - pillH / 2) + 0.5;
+
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.04)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 1;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.93)';
+    ctx.strokeStyle = '#d5dfec';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, pillW, pillH, 11);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.stroke();
+
+    drawMoonIcon(boxX + padX + 5, pillY);
+
+    let cursorX = boxX + padX + iconSpace;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    ctx.font = fontMain;
+    ctx.fillStyle = '#334155';
+    ctx.fillText(labelMain, cursorX, pillY + 0.5);
+    cursorX += wMain;
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(sep, cursorX, pillY + 0.5);
+    cursorX += wSep1;
+
+    ctx.font = fontMono;
+    ctx.fillStyle = '#475569';
+    ctx.fillText(labelHours, cursorX, pillY + 0.5);
+    cursorX += wHours;
+
+    if (labelTail) {
+      ctx.font = fontTail;
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(sep, cursorX, pillY + 0.5);
+      cursorX += wSep2;
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(labelTail, cursorX, pillY + 0.5);
+    }
+    ctx.restore();
+    return y10;
+  }
+
   function draw() {
     if (!ctx) return;
     const {width, height} = canvas.getBoundingClientRect();
@@ -275,26 +439,14 @@
     const bottom = height - 26;
     if (right <= left || bottom <= top) return;
 
+    const visiblePoints = points.filter(p => !hidden.has(p.repo));
+    layoutCollisions(visiblePoints, left, right, top, bottom);
+
     const weekly = range === 'week';
     if (weekly) {
       const column = (right - left) / 7;
       ctx.fillStyle = '#f8fafc';
       for (const i of [1, 3, 5]) ctx.fillRect(left + i * column, top, column, bottom - top);
-    }
-
-    ctx.font = '400 10.5px "JetBrains Mono", ui-monospace, Menlo, monospace';
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'right';
-    for (const hr of [0, 6, 12, 18, 24]) {
-      const y = bottom - (hr / 24) * (bottom - top);
-      ctx.beginPath();
-      ctx.moveTo(left, y);
-      ctx.lineTo(right, y);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = hr === 0 ? '#d5dce4' : '#edf1f6';
-      ctx.stroke();
-      ctx.fillStyle = '#64748b';
-      ctx.fillText(String(hr).padStart(2, '0') + ':00', left - 8, y);
     }
 
     const span = Math.max(1, winEnd - winStart);
@@ -315,6 +467,43 @@
       ticks.push({frac: 1, stamp: winEnd, isEnd: true});
     }
 
+    const y10 = Math.round(bottom - (10 / 24) * (bottom - top)) + 0.5;
+    if (!weekly) {
+      ctx.beginPath();
+      for (const t of ticks) {
+        const xPos = Math.round(left + t.frac * (right - left)) + 0.5;
+        ctx.moveTo(xPos, top);
+        ctx.lineTo(xPos, y10);
+      }
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#f3f6fa';
+      ctx.stroke();
+    }
+
+    ctx.font = '400 10.5px "JetBrains Mono", ui-monospace, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    for (const hr of [0, 6, 12, 18, 24]) {
+      const y = bottom - (hr / 24) * (bottom - top);
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = hr === 0 ? '#d5dce4' : (hr === 6 ? 'rgba(203, 213, 225, 0.45)' : '#edf1f6');
+      ctx.stroke();
+      ctx.fillStyle = hr === 6 ? '#7c8ba1' : '#64748b';
+      ctx.fillText(String(hr).padStart(2, '0') + ':00', left - 8, y);
+    }
+
+    drawSleepBand(left, right, top, bottom, visiblePoints);
+
+    ctx.beginPath();
+    ctx.moveTo(left, bottom);
+    ctx.lineTo(right, bottom);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#d5dce4';
+    ctx.stroke();
+
     const useMonth = range === 'all' && span >= 120 * DAY;
     ticks.forEach((t, idx) => {
       const xPos = left + t.frac * (right - left);
@@ -332,14 +521,12 @@
       ctx.fillText(label, xPos, bottom + 15);
     });
 
-    const visiblePoints = points.filter(p => !hidden.has(p.repo));
-    layoutCollisions(visiblePoints, left, right, top, bottom);
     const cur = activePoint();
 
     if (cur && !hidden.has(cur.repo)) {
       ctx.save();
       ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = 'rgba(32, 85, 197, 0.25)';
+      ctx.strokeStyle = 'rgba(32, 85, 197, 0.28)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(cur.px, top);
@@ -347,6 +534,21 @@
       ctx.moveTo(left, cur.py);
       ctx.lineTo(right, cur.py);
       ctx.stroke();
+      ctx.setLineDash([]);
+
+      const timeTag = rawTime.format(cur.stamp);
+      ctx.font = '500 10px "JetBrains Mono", ui-monospace, Menlo, monospace';
+      const tagW = Math.ceil(ctx.measureText(timeTag).width) + 8;
+      const tagH = 16;
+      const tagY = Math.min(bottom - tagH / 2, Math.max(top + tagH / 2, cur.py));
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.roundRect(Math.max(1, left - 5 - tagW), tagY - tagH / 2, tagW, tagH, 4);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(timeTag, Math.max(1, left - 5 - tagW) + tagW / 2, tagY + 0.5);
       ctx.restore();
     }
 
