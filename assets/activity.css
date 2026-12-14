@@ -59,6 +59,23 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .button.primary:hover { background: #1847ab; }
 .button:disabled { cursor: progress; opacity: .65; }
 .github { min-height: 31px; padding: 5px 10px; font-size: .8rem; }
+.masthead-actions { display: inline-flex; align-items: center; gap: 8px; }
+.button.sponsor {
+  min-height: 31px;
+  padding: 5px 10px;
+  font-size: .8rem;
+  border-color: rgb(32 85 197 / .24);
+  background: #f3f7ff;
+  color: var(--accent);
+}
+.button.sponsor:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgb(32 85 197 / .22);
+}
+.button.sponsor:active { transform: none; scale: 0.97; }
+.button.sponsor:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .hero-band { background: var(--paper); border-bottom: 1px solid var(--rule); }
 .hero-stack { padding-block: clamp(20px, 2.4vw, 28px); }
 .hero-header {
@@ -611,6 +628,8 @@ h3 { font-family: var(--display); font-size: .9rem; line-height: 1.32; font-weig
   .stat-icon { width: 20px; height: 20px; }
   .hero-actions { gap: 8px; }
   .hero-actions .button { padding-inline: 12px; }
+  .button.sponsor { padding-inline: 8px; }
+  .button.sponsor span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -619,3 +638,28 @@ h3 { font-family: var(--display); font-size: .9rem; line-height: 1.32; font-weig
 .masthead { position: sticky; z-index: 5; top: 0; }
 .section, #top { scroll-margin-top: 90px; }
 @media (max-width: 700px) { .section, #top { scroll-margin-top: 105px; } }
+
+/* Buy Me a Coffee floating corner widget (color-matched to --accent #2055c5; popup left native) */
+#bmc-wbtn {
+  width: 48px !important;
+  height: 48px !important;
+  box-shadow: 0 4px 14px rgb(32 85 197 / .28), 0 1px 3px rgb(15 23 42 / .12) !important;
+}
+#bmc-wbtn img {
+  width: 22px !important;
+  height: 22px !important;
+}
+#bmc-wbtn:hover {
+  box-shadow: 0 8px 20px rgb(32 85 197 / .36), 0 2px 6px rgb(15 23 42 / .14) !important;
+}
+#bmc-wbtn:active { scale: 0.96; }
+#bmc-wbtn:focus-visible {
+  outline: 2px solid var(--ink) !important;
+  outline-offset: 3px !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .button.sponsor, #bmc-wbtn {
+    transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out, box-shadow 150ms ease-out, scale 150ms ease-out !important;
+  }
+  #bmc-wbtn:hover { scale: 1.04; }
+}

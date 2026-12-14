@@ -17,10 +17,10 @@
   <link rel="stylesheet"
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap">
   <link rel="preload" href="data/activity.json" as="fetch" crossorigin="anonymous">
-  <link rel="stylesheet" href="assets/activity.css?v=42">
+  <link rel="stylesheet" href="assets/activity.css?v=43">
   <link rel="stylesheet" href="assets/feed.css?v=43">
   <link rel="stylesheet" href="assets/organization.css?v=44">
-  <script defer src="assets/hub.js?v=38"></script>
+  <script defer src="assets/hub.js?v=39"></script>
   <script defer src="assets/commit-chart.js?v=40"></script>
   <script defer src="assets/organization.js?v=44"></script>
   <script defer src="assets/activity.js?v=44"></script>
@@ -103,6 +103,9 @@
     <symbol id="icon-up" viewBox="0 0 24 24">
       <path d="M12 19V5m-6 6 6-6 6 6" />
     </symbol>
+    <symbol id="icon-heart" viewBox="0 0 24 24">
+      <path d="M12 20.5s-7-4.5-9.2-8.7A5.3 5.3 0 0 1 12 6.4a5.3 5.3 0 0 1 9.2 5.4c-2.2 4.2-9.2 8.7-9.2 8.7z" />
+    </symbol>
   </svg>
   <a class="skip-link" href="#overview">Skip to organization overview</a>
   <header class="masthead">
@@ -114,9 +117,15 @@
         <a href="#repositories">Repositories</a>
         <a href="#people">People</a>
       </nav>
-      <a class="button github" href="https://github.com/archsys-solvers"><svg class="icon" aria-hidden="true">
-          <use href="#icon-git" />
-        </svg>GitHub</a>
+      <div class="masthead-actions">
+        <a class="button github" href="https://github.com/archsys-solvers"><svg class="icon" aria-hidden="true">
+            <use href="#icon-git" />
+          </svg>GitHub</a>
+        <a class="button sponsor" href="https://buymeacoffee.com/ahmed.ezzouine" target="_blank" rel="noopener"
+          aria-label="Sponsor on Buy Me a Coffee"><svg class="icon" aria-hidden="true">
+            <use href="#icon-heart" />
+          </svg><span>Sponsor</span></a>
+      </div>
     </div>
   </header>
   <main id="top">
@@ -367,6 +376,10 @@
         <a class="foot-pill" href="https://github.com/archsys-solvers"><svg class="icon" aria-hidden="true">
             <use href="#icon-git" />
           </svg>GitHub</a>
+        <a class="foot-pill" href="https://buymeacoffee.com/ahmed.ezzouine" target="_blank" rel="noopener"><svg
+            class="icon" aria-hidden="true">
+            <use href="#icon-heart" />
+          </svg>Sponsor</a>
         <a class="foot-pill" href="mailto:ahmed.ezzouine@um5r.ac.ma"><svg class="icon" aria-hidden="true">
             <use href="#icon-mail" />
           </svg>Contact</a>
