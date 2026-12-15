@@ -335,8 +335,10 @@
   function avatar(person, large = false) {
     const box = el('span', 'org-avatar' + (large ? ' org-avatar-lg' : ''));
     box.setAttribute('aria-hidden', 'true');
-    const initials = (person.name || person.login || '?').split(/[-\s]+/).map(s => s[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
+    const displayName = person.name || person.login || '?';
+    const initials = displayName.split(/[-\s]+/).map(s => s[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
     box.dataset.initials = initials;
+    box.dataset.name = displayName;
     const isOwner = (person.login || '').toLowerCase() === OWNER_HANDLE;
     const src = isOwner ? OWNER_AVATAR : webURL(person.avatar);
     if (src) {
@@ -345,15 +347,21 @@
       img.decoding = 'async';
       img.alt = '';
       img.width = img.height = large ? 52 : 32;
-      img.addEventListener('error', () => img.remove(), { once: true });
+      img.addEventListener('error', () => {
+        img.remove();
+        box.dataset.weave = '';
+        window.FabricAvatar?.weave(box);
+      }, { once: true });
       img.src = src;
       box.append(img);
+    } else {
+      box.dataset.weave = '';
     }
     return box;
   }
 
   function founderPortrait(person) {
-    const frame = el('div', 'org-founder-portrait');
+    const media = el('div', 'org-founder-portrait-media');
     const img = new Image();
     img.loading = 'lazy';
     img.decoding = 'async';
@@ -361,8 +369,11 @@
     img.width = 82;
     img.height = 98;
     img.src = OWNER_PORTRAIT;
-    frame.append(img);
-    return frame;
+    media.append(img);
+    const status = el('span', 'avatar__status');
+    status.dataset.status = 'online';
+    status.setAttribute('aria-hidden', 'true');
+    return el('div', 'org-founder-portrait', media, status);
   }
 
   function founderSpotlight(person) {
@@ -401,11 +412,38 @@
     const ranked = [...people].sort((a, b) => b.commits - a.commits || a.login.localeCompare(b.login));
     const total = ranked.reduce((sum, person) => sum + (person.commits || 0), 0);
     const badgeNote = total ? number.format(total) + ' commits' : 'All-time';
-    const head = el('div', 'org-panel-head org-dir-head',
+    const stack = ranked.length && window.FabricAvatar
+      ? window.FabricAvatar.createAvatarStack(ranked, {
+          label: 'Top contributors',
+          size: 'sm',
+          maxVisible: 5,
+          align: 'right',
+          ownerHandle: OWNER_HANDLE,
+          ownerAvatar: OWNER_AVATAR,
+          onMoreClick: () => {
+            const listEl = document.getElementById('top-contributor-list');
+            if (!listEl) return;
+            listEl.focus();
+            listEl.scrollTo({ top: listEl.scrollHeight, behavior: 'smooth' });
+          },
+          onPersonClick: (person) => window.dispatchEvent(new CustomEvent('activity:filter', { detail: { author: person.login } })),
+          getTooltip: (person) => {
+            const role = memberRoles.get((person.login || '').toLowerCase());
+            const commits = number.format(person.commits || 0) + (person.commits === 1 ? ' commit' : ' commits');
+            const share = percent(person.commits || 0, total);
+            return {
+              title: person.login,
+              subtitle: [role, `${commits} (${share})`].filter(Boolean).join(' · ')
+            };
+          }
+        })
+      : null;
+    const headLeft = el('div', 'org-dir-head-meta',
       el('div', 'org-dir-title-wrap',
         el('h3', '', 'Top contributors'),
         ranked.length ? el('span', 'org-count-pill', number.format(ranked.length)) : null),
       el('span', 'org-panel-note', badgeNote));
+    const head = el('div', 'org-panel-head org-dir-head', headLeft, stack);
     const panel = el('div', 'org-panel org-contrib-panel', head);
     if (!ranked.length) {
       panel.append(el('p', 'org-empty', 'No contributors recorded.'));
@@ -462,9 +500,27 @@
         el('span', 'org-person-info', topRow, locRow));
       return el('li', '', item);
     });
-    const head = el('div', 'org-panel-head org-dir-head',
+    const stack = people.length && window.FabricAvatar
+      ? window.FabricAvatar.createAvatarStack(people, {
+          label: title,
+          size: 'sm',
+          maxVisible: 5,
+          align: 'right',
+          ownerHandle: OWNER_HANDLE,
+          ownerAvatar: OWNER_AVATAR,
+          getTooltip: (person) => {
+            const roleText = group === 'members' ? person.role : (group === 'followers' ? null : 'Collaborator');
+            return {
+              title: '@' + person.login,
+              subtitle: [roleText, person.location].filter(Boolean).join(' · ')
+            };
+          }
+        })
+      : null;
+    const headLeft = el('div', 'org-dir-head-meta',
       el('div', 'org-dir-title-wrap', el('h3', '', title), count != null ? el('span', 'org-count-pill', count) : null),
       extraNote ? el('span', 'org-panel-note', extraNote) : null);
+    const head = el('div', 'org-panel-head org-dir-head', headLeft, stack);
     return el('div', 'org-panel org-directory', head,
       rows.length ? el('ul', 'org-person-grid', ...rows) : null,
       !rows.length && !restricted ? el('p', 'org-empty', 'No ' + title.toLowerCase() + ' listed.') : null,
@@ -594,6 +650,7 @@
     community?.replaceChildren(
       el('div', 'org-community-lead', founderSpotlight(founder), contributorsPanel(data.contributors || [], memberRoles)),
       el('div', 'org-directories' + (dirPanels.length === 2 ? ' is-two-col' : ''), ...dirPanels));
+    if (community) window.FabricAvatar?.hydrate(community);
     const nextContribList = document.getElementById('top-contributor-list');
     if (nextContribList && prevContribScroll) nextContribList.scrollTop = prevContribScroll;
   }
