@@ -1339,14 +1339,19 @@
       if (!failure || (coreSynced && failure.message !== 'rate')) {
         writeSyncCache(checkedLabel, now);
         status.textContent = checkedLabel;
-      } else if (snapshotUpdated || !manual) {
-        const prev = readSyncCache(baseStamp);
-        status.textContent = prev?.label || snapshotLabel();
-      } else if (failure.message === 'rate') {
-        const resetNote = retryAt > now ? ' (resets ' + timeName.format(retryAt) + ' UTC)' : '';
-        status.textContent = 'API limit reached' + resetNote + ' · ' + snapshotLabel().toLowerCase();
       } else {
-        status.textContent = 'Sync unavailable · ' + snapshotLabel().toLowerCase();
+        // Keep the newest data we already have: the last successful live sync, not the older build snapshot.
+        const prev = readSyncCache(baseStamp);
+        const lastLabel = prev?.label || snapshotLabel();
+        writeSyncCache(lastLabel, prev?.syncedAt || lastAttempt);
+        if (snapshotUpdated || !manual) {
+          status.textContent = lastLabel;
+        } else if (failure.message === 'rate') {
+          const resetNote = retryAt > now ? ' (resets ' + timeName.format(retryAt) + ' UTC)' : '';
+          status.textContent = 'API limit reached' + resetNote + ' · ' + lastLabel.toLowerCase();
+        } else {
+          status.textContent = 'Sync unavailable · ' + lastLabel.toLowerCase();
+        }
       }
       syncing = button.disabled = false;
       button.removeAttribute('aria-busy');
