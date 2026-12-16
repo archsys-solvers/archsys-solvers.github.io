@@ -13,6 +13,7 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
@@ -81,6 +82,25 @@ class GraphQLUnavailable(RuntimeError):
     """A credential may have public REST access without GraphQL repository access."""
 
 
+class RateLimited(RuntimeError):
+    """Only public timing data may be included with the last good snapshot."""
+
+    def __init__(self, headers):
+        now = int(time.time())
+        reset = headers.get("X-RateLimit-Reset", "")
+        reset = int(reset) if reset.isdecimal() else 0
+        delay = headers.get("Retry-After", "")
+        try:
+            retry = now + int(delay) if delay.isdecimal() else int(parsedate_to_datetime(delay).timestamp())
+        except (ValueError, TypeError, OverflowError):
+            retry = 0
+        if reset > now and reset >= retry:
+            self.notice = {"reset_at": reset}
+        else:
+            self.notice = {"retry_at": retry if retry > now else now + 300}
+        super().__init__("GitHub API limit reached")
+
+
 class GitHub:
     def __init__(self, token):
         self.token = token
@@ -99,11 +119,17 @@ class GitHub:
         for attempt in range(3):
             try:
                 with self.opener.open(req, timeout=60) as response:
-                    return json.load(response), response.headers
+                    result = json.load(response)
+                    if path == "/graphql" and any(e.get("type") == "RATE_LIMITED" for e in result.get("errors") or []):
+                        raise RateLimited(response.headers)
+                    return result, response.headers
             except HTTPError as exc:
+                if exc.code == 429 or (exc.code == 403 and (
+                        exc.headers.get("X-RateLimit-Remaining") == "0" or exc.headers.get("Retry-After"))):
+                    raise RateLimited(exc.headers) from exc
                 if public and self.token and body is None and exc.code in (403, 404) and exc.headers.get("X-RateLimit-Remaining") != "0":
                     return GitHub(None).request(path, params)
-                if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                if exc.code not in (500, 502, 503, 504) or attempt == 2:
                     raise
                 time.sleep(max(2 ** attempt, min(int(exc.headers.get("Retry-After", "0")), 60)))
             except (TimeoutError, URLError):
@@ -639,13 +665,29 @@ def main():
     parser.add_argument("--scheduled", action="store_true", help="ignore refresh-only differences when deciding to publish")
     args = parser.parse_args()
     previous = json.loads(OUT.read_text()) if OUT.exists() else {}
-    snapshot = collect(client(), previous)
-    previous.pop("generated_at", None)
+    limit = previous.pop("api_limit", {})
+    if args.scheduled and (limit.get("reset_at") or limit.get("retry_at") or 0) > time.time():
+        print("Waiting for the GitHub API limit to clear.")
+        return
+    try:
+        snapshot = collect(client(), previous)
+    except RateLimited as error:
+        if not args.scheduled or not previous.get("generated_at"):
+            raise
+        print("::warning::GitHub API limit reached. Keeping the previous activity snapshot.")
+        write_snapshot({**previous, "api_limit": error.notice})
+        return
+    generated_at = previous.pop("generated_at", None)
     same = publication_view(previous) == publication_view(snapshot) if args.scheduled else previous == snapshot
     if same:
+        if limit:
+            write_snapshot({"generated_at": generated_at, **previous})
         print("Snapshot unchanged.")
         return
-    snapshot = {"generated_at": iso(datetime.now(timezone.utc)), **snapshot}
+    write_snapshot({"generated_at": iso(datetime.now(timezone.utc)), **snapshot})
+
+
+def write_snapshot(snapshot):
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=OUT.parent, delete=False) as tmp:
         json.dump(snapshot, tmp, ensure_ascii=False, separators=(",", ":"))

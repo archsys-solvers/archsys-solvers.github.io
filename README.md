@@ -39,6 +39,8 @@ The dashboard loads `data/activity.json` from the site and checks it every five 
 
 When enabled, the **Refresh organization activity** workflow collects data with GitHub credentials on a five-minute schedule. If collection or publication is delayed or disabled, Refresh can only show the last published data.
 
+If GitHub limits collection, the scheduled job keeps the last successful activity and its timestamp. It publishes a temporary `api_limit` notice with a UTC reset or retry time in Unix seconds. The dashboard also handles limits on the activity file itself. It shows a reset time only when one is provided. Otherwise it shows the next retry time. The page retries automatically when visible and online.
+
 ## Local development
 
 Serve the directory with any static HTTP server:

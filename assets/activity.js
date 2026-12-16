@@ -605,8 +605,11 @@
   const SNAPSHOT_KEY = 'archsys:activity:v2';
   const REFRESH_INTERVAL = 5 * 60 * 1000;
   const status = $('sync-status');
+  const notice = $('sync-notice');
   const button = $('sync-now');
   let lastAttempt = 0;
+  let pendingRetry;
+  let retryTimer;
 
   function validSnapshot(snapshot) {
     return snapshot?.schema_version === 2 && snapshot.org?.login === ORG
@@ -624,13 +627,29 @@
     return null;
   }
 
+  function responseRetry(response) {
+    const now = Date.now();
+    const headers = response.headers;
+    const after = headers.get('Retry-After') || '';
+    const retry = /^\d+$/.test(after) ? now + Number(after) * 1000 : Date.parse(after) || 0;
+    const limited = response.status === 429 || (response.status === 403 &&
+      (headers.get('X-RateLimit-Remaining') === '0' || after !== ''));
+    const reset = limited ? Number(headers.get('X-RateLimit-Reset')) * 1000 || 0 : 0;
+    const at = Math.max(retry, reset);
+    return { limited, at: at > now ? at : now + REFRESH_INTERVAL, reset: reset > now && reset >= retry,
+      blocked: limited || retry > now };
+  }
+
   async function fetchSnapshot(manual) {
     const url = 'data/activity.json' + (manual ? '?v=' + Date.now() : '');
     const response = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw Error('Activity unavailable');
-    const snapshot = await response.json();
+    if (!response.ok) return { retry: responseRetry(response) };
+    // The collector can publish a limit notice without changing the activity itself.
+    const { api_limit: limit, ...snapshot } = await response.json();
     if (!validSnapshot(snapshot)) throw Error('Invalid activity');
-    return snapshot;
+    const at = (limit?.reset_at || limit?.retry_at) * 1000;
+    const retry = at > Date.now() ? { limited: true, at, reset: !!limit.reset_at, blocked: true } : null;
+    return { snapshot, retry };
   }
 
   function showSnapshot(snapshot) {
@@ -656,30 +675,48 @@
     status.replaceChildren(saved ? 'Saved copy · ' : 'Updated ', el('time', { datetime: data.generated_at }, label));
   }
 
+  function scheduleRetry(retry) {
+    pendingRetry = retry;
+    const { limited, at, reset } = retry;
+    const day = dayKey(at) === dayKey(Date.now()) ? '' : shortDay.format(at) + ', ';
+    const when = day + timeName.format(at) + ' UTC';
+    notice.replaceChildren(el('strong', {}, limited ? 'API limit reached' : 'Refresh unavailable'),
+      ' (' + (reset ? 'resets ' : 'retrying at '), el('time', { datetime: new Date(at).toISOString() }, when), ')');
+    notice.hidden = false;
+    retryTimer = setTimeout(syncIfDue, Math.min(2147483647, Math.max(0, at - Date.now())));
+  }
+
   async function synchronize(manual = false) {
-    if (syncing) return;
+    if (syncing || (pendingRetry?.blocked && pendingRetry.at > Date.now())) return;
+    clearTimeout(retryTimer);
+    pendingRetry = null;
+    notice.hidden = true;
+    notice.replaceChildren();
     syncing = button.disabled = true;
     lastAttempt = Date.now();
     if (manual || !data) button.setAttribute('aria-busy', 'true');
     if (!data) status.textContent = 'Loading activity…';
     try {
-      const remote = await fetchSnapshot(manual).catch(() => null);
+      const { snapshot: remote, retry } = await fetchSnapshot(manual).catch(() => ({
+        retry: { at: Date.now() + REFRESH_INTERVAL, blocked: false }
+      }));
       // Another tab may have saved a newer copy while the request was in flight.
       const saved = savedSnapshot();
       const latest = version(saved) > version(remote) ? saved : remote;
       if (version(latest) > version(data)) showSnapshot(latest);
-      if (!data) {
-        status.textContent = 'Activity unavailable';
-        $('activity-feed').replaceChildren(el('p', { class: 'activity-empty' }, 'Couldn’t load activity. Select Refresh to try again.'));
-        return;
+      const older = remote && version(remote) < version(data);
+      if (retry && !older) scheduleRetry(retry);
+      if (data) showTimestamp(older);
+      else {
+        status.textContent = '';
+        $('activity-feed').replaceChildren(el('p', { class: 'activity-empty' }, 'Couldn’t load activity. We’ll try again automatically.'));
       }
-      const usingSaved = version(remote) < version(data);
-      showTimestamp(usingSaved);
-      if (!usingSaved && version(remote) > version(saved)) {
+      if (remote && !older && version(remote) > version(saved)) {
         try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(remote)); } catch { /* Keep the in-memory copy. */ }
       }
     } finally {
-      syncing = button.disabled = false;
+      syncing = false;
+      button.disabled = !!pendingRetry?.blocked;
       button.removeAttribute('aria-busy');
     }
   }
@@ -707,7 +744,7 @@
   replay?.addEventListener('animationend', () => replay.classList.remove('is-playing'));
 
   function syncIfDue() {
-    if (!document.hidden && navigator.onLine && Date.now() - lastAttempt >= REFRESH_INTERVAL) void synchronize();
+    if (!document.hidden && navigator.onLine && Date.now() >= (pendingRetry?.at ?? lastAttempt + REFRESH_INTERVAL)) void synchronize();
   }
   window.setInterval(syncIfDue, 60000);
   window.addEventListener('focus', syncIfDue);
