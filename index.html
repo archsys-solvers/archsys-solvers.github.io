@@ -19,7 +19,7 @@
   <link rel="preload" href="data/activity.json" as="fetch" crossorigin="anonymous">
   <link rel="modulepreload" href="assets/globe-engine.js?v=2">
   <link rel="modulepreload" href="assets/globe-countries.js?v=2">
-  <link rel="stylesheet" href="assets/activity.css?v=46">
+  <link rel="stylesheet" href="assets/activity.css?v=53">
   <link rel="stylesheet" href="assets/feed.css?v=43">
   <link rel="stylesheet" href="assets/organization.css?v=44">
   <link rel="stylesheet" href="assets/avatar.css?v=3">
@@ -28,7 +28,7 @@
   <script defer src="assets/commit-chart.js?v=40"></script>
   <script defer src="assets/avatar.js?v=3"></script>
   <script defer src="assets/organization.js?v=45"></script>
-  <script defer src="assets/activity.js?v=48"></script>
+  <script defer src="assets/activity.js?v=52"></script>
   <script type="module" src="assets/globe.js?v=4"></script>
 </head>
 
@@ -198,12 +198,17 @@
           </div>
           <div class="commit-figure-foot">
             <span class="commit-foot-hint">Select a point to inspect commit details</span>
-            <div class="sync-controls">
-              <span id="sync-notice" role="status" hidden></span>
-              <span role="status" id="sync-status"></span>
-              <button class="button" id="sync-now" type="button" aria-label="Refresh activity" aria-describedby="sync-notice" disabled>
-                <svg class="icon" aria-hidden="true"><use href="#icon-sync" /></svg>
-                Refresh
+            <div class="sync-inline" id="sync-controls" data-state="loading">
+              <span class="sync-meta">
+                <span id="sync-notice" role="status" hidden></span>
+                <span id="sync-status" role="status">Loading…</span>
+              </span>
+              <button class="sync-btn" id="sync-now" type="button" aria-label="Refresh activity" title="Refresh activity"
+                aria-describedby="sync-notice" disabled>
+                <svg class="icon" aria-hidden="true">
+                  <use href="#icon-sync" />
+                </svg>
+                <span>Refresh</span>
               </button>
             </div>
           </div>
