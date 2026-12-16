@@ -24,7 +24,7 @@ assets/
   feed.css                 Contribution telemetry chart and activity timeline styles
   organization.css         Language breakdown, repository cards, and people directory styles
   commit-chart.js          Canvas commit scatter plot and multi-repository legend organizer
-  activity.js              Snapshot loader, ETag-cached live GitHub sync, and timeline feed
+  activity.js              Snapshot refresh, offline fallback, and timeline feed
   organization.js          Language chart, repository cards, and community directory renderer
   hub.js                   KPI counters, section navigation, and scroll reveal
 data/
@@ -33,9 +33,11 @@ scripts/
   fetch_activity.py        Atomic snapshot builder using GitHub GraphQL and REST APIs
 ```
 
-## Live sync &amp; rate-limit handling
+## Activity updates
 
-The site renders `data/activity.json` on first paint with zero GitHub API calls required. In the background (every 10 minutes while open, or immediately when clicking **Sync now**), `assets/activity.js` checks public GitHub REST endpoints using cached `ETag` (`If-None-Match`) headers. Endpoints that return `304 Not Modified` cost zero requests against GitHub's unauthenticated rate limit, and only repositories with newer `pushed_at` timestamps fetch incremental branch commits and language totals.
+The dashboard loads `data/activity.json` from the site and checks it every five minutes while the page is visible. **Refresh** checks for a newer published copy immediately. Visitors make no GitHub API requests. If a request fails or returns an older file, the dashboard keeps the newest valid snapshot it has seen, using `generated_at` to compare versions. Browser storage also preserves that copy across reloads when available.
+
+When enabled, the **Refresh organization activity** workflow collects data with GitHub credentials on a five-minute schedule. If collection or publication is delayed or disabled, Refresh can only show the last published data.
 
 ## Local development
 
