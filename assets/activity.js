@@ -604,12 +604,18 @@
 
   const SNAPSHOT_KEY = 'archsys:activity:v2';
   const REFRESH_INTERVAL = 5 * 60 * 1000;
+  const syncControls = $('sync-controls');
   const status = $('sync-status');
   const notice = $('sync-notice');
   const button = $('sync-now');
   let lastAttempt = 0;
-  let pendingRetry;
-  let retryTimer;
+  let pendingRetry = null;
+  let retryTimer = 0;
+  let freshTimer = 0;
+
+  function setSyncState(state) {
+    if (syncControls) syncControls.dataset.state = state;
+  }
 
   function validSnapshot(snapshot) {
     return snapshot?.schema_version === 2 && snapshot.org?.login === ORG
@@ -636,15 +642,19 @@
       (headers.get('X-RateLimit-Remaining') === '0' || after !== ''));
     const reset = limited ? Number(headers.get('X-RateLimit-Reset')) * 1000 || 0 : 0;
     const at = Math.max(retry, reset);
-    return { limited, at: at > now ? at : now + REFRESH_INTERVAL, reset: reset > now && reset >= retry,
-      blocked: limited || retry > now };
+    return {
+      limited,
+      at: at > now ? at : now + REFRESH_INTERVAL,
+      reset: reset > now && reset >= retry,
+      blocked: limited || retry > now
+    };
   }
 
   async function fetchSnapshot(manual) {
     const url = 'data/activity.json' + (manual ? '?v=' + Date.now() : '');
-    const response = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout(10000) });
+    const response = await fetch(url, { cache: manual ? 'no-store' : 'no-cache', signal: AbortSignal.timeout(10000) });
     if (!response.ok) return { retry: responseRetry(response) };
-    // The collector can publish a limit notice without changing the activity itself.
+    // The collector can publish a limit notice without overwriting the latest activity timestamp.
     const { api_limit: limit, ...snapshot } = await response.json();
     if (!validSnapshot(snapshot)) throw Error('Invalid activity');
     const at = (limit?.reset_at || limit?.retry_at) * 1000;
@@ -666,62 +676,119 @@
     document.documentElement.classList.add('activity-ready');
   }
 
-  // Only the publisher's timestamp orders snapshots. A check never changes their age.
+  // Only the publisher's timestamp orders snapshots. A check never downgrades it.
   const version = snapshot => snapshot ? Date.parse(snapshot.generated_at) : -Infinity;
 
-  function showTimestamp(saved) {
+  function showTimestamp(usingSaved, animate = false) {
     const stamp = version(data);
-    const label = dayName.format(stamp) + ', ' + timeName.format(stamp) + ' UTC';
-    status.replaceChildren(saved ? 'Saved copy · ' : 'Updated ', el('time', { datetime: data.generated_at }, label));
+    const compact = shortDay.format(stamp) + ', ' + timeName.format(stamp) + ' UTC';
+    const full = dayName.format(stamp) + ', ' + timeName.format(stamp) + ' UTC';
+    status.replaceChildren(
+      el('span', { class: 'sync-prefix' }, usingSaved ? 'Saved ' : 'Updated '),
+      el('time', { datetime: data.generated_at }, compact)
+    );
+    if (animate && !reduced.matches) {
+      status.classList.remove('is-updated');
+      void status.offsetWidth;
+      status.classList.add('is-updated');
+    }
+    if (syncControls) {
+      syncControls.title = (usingSaved ? 'Showing saved copy from ' : 'Last updated ') + full;
+    }
   }
 
   function scheduleRetry(retry) {
     pendingRetry = retry;
     const { limited, at, reset } = retry;
-    const day = dayKey(at) === dayKey(Date.now()) ? '' : shortDay.format(at) + ', ';
+    const day = dayKey(at) === dayKey(Date.now()) ? '' : shortDay.format(at) + ' ';
     const when = day + timeName.format(at) + ' UTC';
-    notice.replaceChildren(el('strong', {}, limited ? 'API limit reached' : 'Refresh unavailable'),
-      ' (' + (reset ? 'resets ' : 'retrying at '), el('time', { datetime: new Date(at).toISOString() }, when), ')');
+    notice.replaceChildren(
+      el('strong', {}, limited ? 'API limit reached' : 'Offline'),
+      ' (' + (reset ? 'resets ' : 'retry '),
+      el('time', { datetime: new Date(at).toISOString() }, when),
+      ')'
+    );
     notice.hidden = false;
-    retryTimer = setTimeout(syncIfDue, Math.min(2147483647, Math.max(0, at - Date.now())));
+    setSyncState(limited ? 'limited' : 'offline');
+    if (button && limited) {
+      button.title = 'GitHub API limit reached. Automatic refresh at ' + when;
+    }
+    const waitMs = Math.min(2147483647, Math.max(250, at - Date.now() + 250));
+    retryTimer = window.setTimeout(() => {
+      if (!document.hidden && navigator.onLine) void synchronize(false);
+    }, waitMs);
   }
 
   async function synchronize(manual = false) {
-    if (syncing || (pendingRetry?.blocked && pendingRetry.at > Date.now())) return;
-    clearTimeout(retryTimer);
+    if (syncing) return;
+    if (pendingRetry?.blocked && pendingRetry.at > Date.now()) {
+      if (!manual) return;
+    }
+    window.clearTimeout(retryTimer);
+    window.clearTimeout(freshTimer);
+    retryTimer = 0;
+    freshTimer = 0;
     pendingRetry = null;
     notice.hidden = true;
     notice.replaceChildren();
-    syncing = button.disabled = true;
+    syncing = true;
+    if (button) {
+      button.disabled = true;
+      button.title = 'Refreshing activity…';
+      button.setAttribute('aria-busy', 'true');
+    }
+    setSyncState('loading');
     lastAttempt = Date.now();
-    if (manual || !data) button.setAttribute('aria-busy', 'true');
-    if (!data) status.textContent = 'Loading activity…';
+    if (!data) status.textContent = 'Loading…';
+    else if (manual) status.textContent = 'Updating…';
     try {
-      const { snapshot: remote, retry } = await fetchSnapshot(manual).catch(() => ({
-        retry: { at: Date.now() + REFRESH_INTERVAL, blocked: false }
-      }));
+      const minWait = manual && !reduced.matches
+        ? new Promise(resolve => window.setTimeout(resolve, 650))
+        : Promise.resolve();
+      const [{ snapshot: remote, retry }] = await Promise.all([
+        fetchSnapshot(manual).catch(() => ({
+          retry: { limited: false, at: Date.now() + REFRESH_INTERVAL, reset: false, blocked: false }
+        })),
+        minWait
+      ]);
       // Another tab may have saved a newer copy while the request was in flight.
       const saved = savedSnapshot();
       const latest = version(saved) > version(remote) ? saved : remote;
       if (version(latest) > version(data)) showSnapshot(latest);
-      const older = remote && version(remote) < version(data);
+      const older = Boolean(remote && version(remote) < version(data));
+      const usingSaved = !remote || older;
       if (retry && !older) scheduleRetry(retry);
-      if (data) showTimestamp(older);
-      else {
-        status.textContent = '';
-        $('activity-feed').replaceChildren(el('p', { class: 'activity-empty' }, 'Couldn’t load activity. We’ll try again automatically.'));
+      if (data) {
+        showTimestamp(usingSaved, manual);
+        if (!pendingRetry) {
+          const confirmedFresh = manual && !usingSaved;
+          setSyncState(confirmedFresh ? 'fresh' : 'ready');
+          if (confirmedFresh) {
+            freshTimer = window.setTimeout(() => {
+              if (!syncing && !pendingRetry) setSyncState('ready');
+            }, 1400);
+          }
+        }
+      } else {
+        status.textContent = 'Unavailable';
+        if (syncControls) syncControls.title = 'Could not load activity. Click Refresh to try again.';
+        $('activity-feed').replaceChildren(el('p', { class: 'activity-empty' }, 'Could not load activity. Will retry automatically.'));
       }
       if (remote && !older && version(remote) > version(saved)) {
         try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(remote)); } catch { /* Keep the in-memory copy. */ }
       }
     } finally {
       syncing = false;
-      button.disabled = !!pendingRetry?.blocked;
-      button.removeAttribute('aria-busy');
+      if (button) {
+        button.disabled = Boolean(pendingRetry?.blocked && pendingRetry.at > Date.now());
+        button.removeAttribute('aria-busy');
+        if (!pendingRetry?.limited) button.title = 'Refresh activity';
+      }
     }
   }
 
-  button.addEventListener('click', () => { void synchronize(true); });
+  button?.addEventListener('click', () => { void synchronize(true); });
+  status?.addEventListener('animationend', () => status.classList.remove('is-updated'));
   $('calendar-ranges')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-range]');
     if (!btn || !data || btn.dataset.range === filters.range) return;
