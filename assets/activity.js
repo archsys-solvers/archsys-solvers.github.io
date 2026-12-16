@@ -607,7 +607,6 @@
   const status = $('sync-status');
   const button = $('sync-now');
   let lastAttempt = 0;
-  let clearStatus;
 
   function validSnapshot(snapshot) {
     return snapshot?.schema_version === 2 && snapshot.org?.login === ORG
@@ -648,40 +647,36 @@
     document.documentElement.classList.add('activity-ready');
   }
 
-  function showStatus(message, temporary = false) {
-    clearTimeout(clearStatus);
-    status.textContent = message;
-    if (temporary) clearStatus = setTimeout(() => { status.textContent = ''; }, 3000);
-  }
-
   // Only the publisher's timestamp orders snapshots. A check never changes their age.
   const version = snapshot => snapshot ? Date.parse(snapshot.generated_at) : -Infinity;
+
+  function showTimestamp(saved) {
+    const stamp = version(data);
+    const label = dayName.format(stamp) + ', ' + timeName.format(stamp) + ' UTC';
+    status.replaceChildren(saved ? 'Saved copy · ' : 'Updated ', el('time', { datetime: data.generated_at }, label));
+  }
 
   async function synchronize(manual = false) {
     if (syncing) return;
     syncing = button.disabled = true;
     lastAttempt = Date.now();
-    if (manual || !data) {
-      button.setAttribute('aria-busy', 'true');
-      showStatus(data ? 'Checking…' : 'Loading activity…');
-    }
+    if (manual || !data) button.setAttribute('aria-busy', 'true');
+    if (!data) status.textContent = 'Loading activity…';
     try {
       const remote = await fetchSnapshot(manual).catch(() => null);
       // Another tab may have saved a newer copy while the request was in flight.
       const saved = savedSnapshot();
       const latest = version(saved) > version(remote) ? saved : remote;
-      const changed = version(latest) > version(data);
-      if (changed) showSnapshot(latest);
+      if (version(latest) > version(data)) showSnapshot(latest);
       if (!data) {
-        showStatus('Activity unavailable');
+        status.textContent = 'Activity unavailable';
         $('activity-feed').replaceChildren(el('p', { class: 'activity-empty' }, 'Couldn’t load activity. Select Refresh to try again.'));
-      } else if (!remote || version(remote) < version(data)) {
-        showStatus('Showing saved activity');
-      } else {
-        if (version(remote) > version(saved)) {
-          try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(remote)); } catch { /* Keep the in-memory copy. */ }
-        }
-        showStatus(manual ? (changed ? 'Activity updated' : 'No changes') : '', manual);
+        return;
+      }
+      const usingSaved = version(remote) < version(data);
+      showTimestamp(usingSaved);
+      if (!usingSaved && version(remote) > version(saved)) {
+        try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(remote)); } catch { /* Keep the in-memory copy. */ }
       }
     } finally {
       syncing = button.disabled = false;
