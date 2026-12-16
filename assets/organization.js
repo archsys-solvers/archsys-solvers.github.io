@@ -395,6 +395,11 @@
       ? person.bio
       : 'Scientific Computing Engineer';
     const roleBadge = el('span', 'org-role', 'Founder & Organization Owner');
+    const rezipBtn = el('button', 'org-zip-close', 'Zip');
+    rezipBtn.type = 'button';
+    rezipBtn.setAttribute('data-zipper-close', '');
+    rezipBtn.setAttribute('aria-label', 'Zip founder card closed');
+    rezipBtn.title = 'Zip card closed';
     const locText = person.location || '/etc/init.d';
     const metaLine = el('div', 'org-founder-sub',
       link(person.url, 'org-founder-handle', '@' + person.login),
@@ -402,10 +407,44 @@
       el('span', 'org-founder-bio-inline', cleanBio));
     const locLine = el('span', 'org-person-loc org-founder-loc', icon('pin'), ' ' + locText);
     const info = el('div', 'org-founder-name', roleBadge, el('h3', '', person.name), metaLine, locLine);
-    const footer = el('div', 'org-founder-actions', links, contact);
-    return el('article', 'org-panel org-founder',
+    const actionBtns = el('div', 'org-founder-btns', contact, rezipBtn);
+    const footer = el('div', 'org-founder-actions', links, actionBtns);
+    const card = el('article', 'org-panel org-founder',
       el('div', 'org-founder-title', founderPortrait(person), info),
       footer);
+
+    const content = el('div', 'zip__content', card);
+    const flapL = el('div', 'zip__flap');
+    flapL.setAttribute('aria-hidden', 'true');
+    const flapR = el('div', 'zip__flap');
+    flapR.setAttribute('aria-hidden', 'true');
+    const cL = el('canvas', 'zip__canvas');
+    cL.setAttribute('aria-hidden', 'true');
+    const cR = el('canvas', 'zip__canvas');
+    cR.setAttribute('aria-hidden', 'true');
+    const cOv = el('canvas', 'zip__canvas');
+    cOv.setAttribute('aria-hidden', 'true');
+    const coverCopy = el('div', 'zip__cover-copy',
+      el('div', 'zip__cover-left',
+        el('span', 'zip__eyebrow', 'Founder'),
+        el('span', 'zip__title', person.name || 'Ahmed EZ-ZOUINE')),
+      el('div', 'zip__cover-right',
+        el('span', 'zip__cue', el('span', '', 'Pull'), el('span', 'zip__cue-arrow', '↓'))));
+    coverCopy.setAttribute('aria-hidden', 'true');
+    const pull = el('button', 'zip__pull');
+    pull.type = 'button';
+    pull.setAttribute('role', 'slider');
+    pull.setAttribute('aria-label', 'Unzip founder card');
+    pull.setAttribute('aria-orientation', 'vertical');
+    pull.setAttribute('aria-valuemin', '0');
+    pull.setAttribute('aria-valuemax', '100');
+    pull.setAttribute('aria-valuenow', founderZipOpen ? '100' : '0');
+
+    const zip = el('div', 'fui fui-zipper zip org-founder-zip', content, flapL, flapR, cL, cR, cOv, coverCopy, pull);
+    zip.setAttribute('data-zipper-auto', '');
+    if (founderZipOpen) zip.setAttribute('data-open', '');
+    zip.addEventListener('zipper:change', e => { founderZipOpen = Boolean(e.detail?.open); });
+    return zip;
   }
 
   function contributorsPanel(people, memberRoles) {
@@ -607,6 +646,7 @@
   });
 
   let orgPainted = false;
+  let founderZipOpen = false;
 
   function renderOrganization(data) {
     if (!data) return;
@@ -647,10 +687,16 @@
       dirPanels.push(directory('Outside collaborators', collabList, 'collaborators', collaboratorVisibility));
     }
     dirPanels.push(directory('Followers', followerList, 'followers', undefined, 'GitHub community'));
+    if (community && window.FabricZipper) {
+      for (const zEl of community.querySelectorAll('.zip')) window.FabricZipper.destroy(zEl);
+    }
     community?.replaceChildren(
       el('div', 'org-community-lead', founderSpotlight(founder), contributorsPanel(data.contributors || [], memberRoles)),
       el('div', 'org-directories' + (dirPanels.length === 2 ? ' is-two-col' : ''), ...dirPanels));
-    if (community) window.FabricAvatar?.hydrate(community);
+    if (community) {
+      window.FabricAvatar?.hydrate(community);
+      window.FabricZipper?.hydrate(community);
+    }
     const nextContribList = document.getElementById('top-contributor-list');
     if (nextContribList && prevContribScroll) nextContribList.scrollTop = prevContribScroll;
   }
@@ -668,5 +714,9 @@
 
   window.renderOrganization = renderOrganization;
   window.addEventListener('activity:data', event => renderOrganization(event.detail));
+  window.addEventListener('fabric:zipper-ready', () => {
+    const community = document.getElementById('community-directory');
+    if (community) window.FabricZipper?.hydrate(community);
+  });
   if (window.activitySnapshot) renderOrganization(window.activitySnapshot);
 })();
