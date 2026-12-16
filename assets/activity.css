@@ -305,12 +305,37 @@ h1, h2, h3 { text-wrap: balance; }
   background: var(--paper);
 }
 .commit-foot-hint { color: var(--muted); font: 400 .73rem/1.35 var(--sans); }
-.sync-controls { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.sync-controls { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 7px 10px; margin-left: auto; }
+#sync-notice {
+  padding: 4px 9px;
+  border: 1px solid #f3d6a2;
+  border-radius: 7px;
+  background: #fffaed;
+  color: #854709;
+  font: .73rem/1.4 var(--sans);
+  text-wrap: balance;
+}
+#sync-notice strong { font-weight: 600; }
+#sync-notice::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -1.5px;
+  border: 1.25px solid currentColor;
+  border-radius: 50%;
+  background: linear-gradient(currentColor 0 0) center 2px / 1px 4px no-repeat,
+              linear-gradient(currentColor 0 0) 5px 5px / 3px 1px no-repeat;
+}
+#sync-notice time { white-space: nowrap; }
 #sync-status { font: .73rem/1.35 var(--sans); color: var(--muted); }
+#sync-status:empty { display: none; }
 #sync-status time { display: inline-block; text-wrap: balance; }
 #sync-now { min-height: 28px; padding: 4px 10px; font-size: .75rem; color: #334155; border-color: var(--rule-strong); }
 #sync-now .icon { width: 14px; height: 14px; }
-#sync-now:hover, #sync-now[aria-busy] { color: var(--accent); border-color: rgb(32 85 197 / .25); background: #f3f7ff; }
+#sync-now:enabled:hover, #sync-now[aria-busy] { color: var(--accent); border-color: rgb(32 85 197 / .25); background: #f3f7ff; }
+#sync-now:disabled:not([aria-busy]) { cursor: not-allowed; }
 .content { padding-bottom: 64px; }
 .section { min-width: 0; margin-top: 44px; scroll-margin-top: 24px; }
 #overview { margin-top: 22px; }
@@ -601,10 +626,18 @@ h3 { font-family: var(--display); font-size: .9rem; line-height: 1.32; font-weig
   .panel-heading, .commit-graph-meta { display: flex; flex-wrap: wrap; justify-content: space-between; }
   .panel-title-group, .panel-heading .calendar-kpis, .panel-controls, .commit-kpis { justify-self: auto; }
 }
+@media (max-width: 940px) {
+  .commit-figure-foot:has(#sync-notice:not([hidden])) .commit-foot-hint { display: none; }
+}
+@media (max-width: 690px) {
+  .sync-controls:has(#sync-notice:not([hidden])) { width: 100%; justify-content: space-between; }
+  #sync-notice { flex-basis: 100%; text-align: center; }
+}
 @media (max-width: 540px) {
   .commit-legend { grid-template-columns: minmax(0, 1fr); }
   .commit-foot-hint { display: none; }
   .sync-controls { width: 100%; justify-content: space-between; }
+  #sync-status { flex: 1; }
 }
 @media (max-width: 700px) {
   .wrap { width: calc(100% - 36px); }

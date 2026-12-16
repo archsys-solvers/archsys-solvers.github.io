@@ -56,9 +56,10 @@ jobs:
               gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/data/activity.json" --input - --silent
           fi
 
-          expected=$(jq -er .generated_at data/activity.json)
+          # A rate limit notice can change without a new activity timestamp.
+          expected=$(jq -ec '[.generated_at, .api_limit]' data/activity.json)
           deployed=$(curl -fsS --max-time 10 "https://archsys-solvers.github.io/data/activity.json?v=$GITHUB_RUN_ID" |
-            jq -er .generated_at) || deployed=""
+            jq -ec '[.generated_at, .api_limit]') || deployed=""
           if [ "$deployed" != "$expected" ]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
           fi
