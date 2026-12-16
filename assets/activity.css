@@ -307,7 +307,7 @@ h1, h2, h3 { text-wrap: balance; }
 .commit-foot-hint { color: var(--muted); font: 400 .73rem/1.35 var(--sans); }
 .sync-controls { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 #sync-status { font: .73rem/1.35 var(--sans); color: var(--muted); }
-#sync-status:empty { opacity: 0; }
+#sync-status time { display: inline-block; text-wrap: balance; }
 #sync-now { min-height: 28px; padding: 4px 10px; font-size: .75rem; color: #334155; border-color: var(--rule-strong); }
 #sync-now .icon { width: 14px; height: 14px; }
 #sync-now:hover, #sync-now[aria-busy] { color: var(--accent); border-color: rgb(32 85 197 / .25); background: #f3f7ff; }
@@ -542,7 +542,6 @@ h3 { font-family: var(--display); font-size: .9rem; line-height: 1.32; font-weig
 .foot-top { background: #f3f6fb; }
 @media (prefers-reduced-motion: no-preference) {
   #sync-now[aria-busy] .icon { animation: spin-once 1s linear infinite; }
-  #sync-status { transition: opacity .16s ease-out; }
   #sync-now { transition: color .16s, border-color .16s, background-color .16s; }
   .replay-btn { transition: border-color .16s ease-out, box-shadow .16s ease-out, color .16s ease-out, background-color .16s ease-out, transform .16s ease-out; }
   .visitor-cta, .visitor-map { transition: border-color .15s ease-out, background-color .15s ease-out, color .15s ease-out; }
@@ -605,6 +604,7 @@ h3 { font-family: var(--display); font-size: .9rem; line-height: 1.32; font-weig
 @media (max-width: 540px) {
   .commit-legend { grid-template-columns: minmax(0, 1fr); }
   .commit-foot-hint { display: none; }
+  .sync-controls { width: 100%; justify-content: space-between; }
 }
 @media (max-width: 700px) {
   .wrap { width: calc(100% - 36px); }
