@@ -679,12 +679,13 @@
   // Only the publisher's timestamp orders snapshots. A check never downgrades it.
   const version = snapshot => snapshot ? Date.parse(snapshot.generated_at) : -Infinity;
 
-  function showTimestamp(usingSaved, animate = false) {
+  function showTimestamp(usingSaved, { animate = false, upToDate = false, checkedAt = 0 } = {}) {
     const stamp = version(data);
     const compact = shortDay.format(stamp) + ', ' + timeName.format(stamp) + ' UTC';
     const full = dayName.format(stamp) + ', ' + timeName.format(stamp) + ' UTC';
+    const prefix = usingSaved ? 'Saved ' : (upToDate ? 'Up to date · ' : 'Updated ');
     status.replaceChildren(
-      el('span', { class: 'sync-prefix' }, usingSaved ? 'Saved ' : 'Updated '),
+      el('span', { class: 'sync-prefix' }, prefix),
       el('time', { datetime: data.generated_at }, compact)
     );
     if (animate && !reduced.matches) {
@@ -693,7 +694,8 @@
       status.classList.add('is-updated');
     }
     if (syncControls) {
-      syncControls.title = (usingSaved ? 'Showing saved copy from ' : 'Last updated ') + full;
+      const base = (usingSaved ? 'Showing saved copy from ' : 'Last updated ') + full;
+      syncControls.title = checkedAt ? base + ' · Checked ' + timeName.format(checkedAt) + ' UTC' : base;
     }
   }
 
@@ -752,21 +754,28 @@
         minWait
       ]);
       // Another tab may have saved a newer copy while the request was in flight.
+      const prevVersion = version(data);
       const saved = savedSnapshot();
       const latest = version(saved) > version(remote) ? saved : remote;
-      if (version(latest) > version(data)) showSnapshot(latest);
+      const gotNewer = version(latest) > prevVersion;
+      if (gotNewer) showSnapshot(latest);
       const older = Boolean(remote && version(remote) < version(data));
       const usingSaved = !remote || older;
       if (retry && !older) scheduleRetry(retry);
       if (data) {
-        showTimestamp(usingSaved, manual);
+        const checkedAt = !usingSaved ? Date.now() : 0;
+        const confirmedFresh = manual && !usingSaved && !pendingRetry;
+        const upToDate = confirmedFresh && !gotNewer;
+        showTimestamp(usingSaved, { animate: manual, upToDate, checkedAt });
         if (!pendingRetry) {
-          const confirmedFresh = manual && !usingSaved;
           setSyncState(confirmedFresh ? 'fresh' : 'ready');
           if (confirmedFresh) {
             freshTimer = window.setTimeout(() => {
-              if (!syncing && !pendingRetry) setSyncState('ready');
-            }, 1400);
+              if (!syncing && !pendingRetry) {
+                setSyncState('ready');
+                if (upToDate) showTimestamp(false, { checkedAt });
+              }
+            }, upToDate ? 1800 : 1400);
           }
         }
       } else {
