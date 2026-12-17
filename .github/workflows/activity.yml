@@ -52,7 +52,14 @@ jobs:
           if ! git diff --quiet -- data/activity.json; then
             previous_blob=$(git rev-parse HEAD:data/activity.json)
             jq -n --rawfile snapshot data/activity.json --arg sha "$previous_blob" --arg branch "$GITHUB_REF_NAME" \
-              '{message:"chore: refresh organization activity", content:($snapshot | @base64), sha:$sha, branch:$branch}' |
+              '{
+                message: "chore: refresh organization activity",
+                content: ($snapshot | @base64),
+                sha: $sha,
+                branch: $branch,
+                author: {name: "AHMED EZ-ZOUINE", email: "91146035+ahmedez-zouine@users.noreply.github.com"},
+                committer: {name: "AHMED EZ-ZOUINE", email: "91146035+ahmedez-zouine@users.noreply.github.com"}
+              }' |
               gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/data/activity.json" --input - --silent
           fi
 
