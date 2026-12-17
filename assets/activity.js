@@ -681,12 +681,11 @@
 
   function showTimestamp(usingSaved, { animate = false, upToDate = false, checkedAt = 0 } = {}) {
     const stamp = version(data);
-    const compact = shortDay.format(stamp) + ', ' + timeName.format(stamp) + ' UTC';
     const full = dayName.format(stamp) + ', ' + timeName.format(stamp) + ' UTC';
     const prefix = usingSaved ? 'Saved ' : (upToDate ? 'Up to date · ' : 'Updated ');
     status.replaceChildren(
       el('span', { class: 'sync-prefix' }, prefix),
-      el('time', { datetime: data.generated_at }, compact)
+      el('time', { datetime: data.generated_at }, full)
     );
     if (animate && !reduced.matches) {
       status.classList.remove('is-updated');
