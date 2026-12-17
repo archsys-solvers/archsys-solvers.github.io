@@ -27,6 +27,7 @@ ORCID = "https://orcid.org/0009-0006-3939-0642"
 X_URL = "https://x.com/AHMED_EZZ0UINE"
 FOUNDER_BIO = "Scientific Computing Engineer"
 OWNER_ALIASES = {"ahmed ez-zouine", "ahmed ezzouine", "azouine", "ubuntu"}
+ACTION_BOTS = {"github-actions[bot]", "github-actions"}
 META_REPOS = {".github", PORTAL}
 REPO_DESCRIPTIONS = {
     ".github": "Organization profile, architecture benchmark summaries, and shared configuration for archsys-solvers.",
@@ -520,6 +521,8 @@ def identity_maps(results, public_people):
             git = c["author"] or {}
             if git.get("user"):
                 who = actor(git["user"])
+                if who["login"].lower() in ACTION_BOTS:
+                    continue
                 profiles[who["login"].lower()] = who
                 record(emails, git.get("email"), who)
                 record(names, git.get("name"), who)
@@ -530,10 +533,18 @@ def identity_maps(results, public_people):
 
 def resolve_author(git, emails, names, profiles):
     if git.get("user"):
-        return actor(git["user"])
+        who = actor(git["user"])
+        if who["login"].lower() in ACTION_BOTS and OWNER in profiles:
+            return profiles[OWNER]
+        return who
     email = (git.get("email") or "").strip().casefold()
     name = (git.get("name") or "").strip()
-    if OWNER in profiles and (email.startswith("aez-zoui@") or name.casefold() in OWNER_ALIASES):
+    if OWNER in profiles and (
+        email.startswith("aez-zoui@")
+        or name.casefold() in OWNER_ALIASES
+        or name.casefold() in ACTION_BOTS
+        or "github-actions[bot]" in email
+    ):
         return profiles[OWNER]
     matching = emails.get(email, {})
     if len(matching) == 1:
@@ -614,7 +625,10 @@ def collect(api, previous):
         if outside is not None:
             available += 1
             for u in outside:
-                collaborators[u["login"].lower()] = {**actor(u), "location": user_location(api, u["login"], user_cache)}
+                login = u["login"].lower()
+                if login in ACTION_BOTS or login.endswith("[bot]"):
+                    continue
+                collaborators[login] = {**actor(u), "location": user_location(api, u["login"], user_cache)}
         languages.update(metadata["languages"])
         repos.append(metadata)
         events.extend(items)
@@ -648,7 +662,8 @@ def publication_view(snapshot):
     view = {k: v for k, v in snapshot.items() if k not in {"generated_at", "repos", "events", "totals", "heatmap", "contributors"}}
     events = snapshot.get("events", [])
     view["events"] = [e for e in events if not (
-        e["repo"] == PORTAL and e["type"] == "commit" and e["author"]["login"] == "github-actions[bot]"
+        e["repo"] == PORTAL and e["type"] == "commit"
+        and e["author"]["login"].lower() in (ACTION_BOTS | {OWNER})
         and e["title"] == "chore: refresh organization activity")]
     view["repos"] = []
     for repo in snapshot.get("repos", []):
