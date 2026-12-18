@@ -24,7 +24,7 @@ assets/
   feed.css                 Contribution telemetry chart and activity timeline styles
   organization.css         Language breakdown, repository cards, and people directory styles
   commit-chart.js          Canvas commit scatter plot and multi-repository legend organizer
-  activity.js              Snapshot refresh, offline fallback, and timeline feed
+  activity.js              Snapshot loader, ETag-cached live GitHub sync, and timeline feed
   organization.js          Language chart, repository cards, and community directory renderer
   hub.js                   KPI counters, section navigation, and scroll reveal
 data/
@@ -35,11 +35,9 @@ scripts/
 
 ## Activity updates
 
-The dashboard loads `data/activity.json` from the site and checks it every five minutes while the page is visible. **Refresh** checks for a newer published copy immediately. Visitors make no GitHub API requests. If a request fails or returns an older file, the dashboard keeps the newest valid snapshot it has seen, using `generated_at` to compare versions. Browser storage also preserves that copy across reloads when available.
+The site renders `data/activity.json` on first paint with zero delay. While the page is open (or immediately when clicking **Refresh**), `assets/activity.js` checks for a newer published snapshot and syncs public GitHub REST endpoints using cached `ETag` (`If-None-Match`) headers so `304 Not Modified` responses cost zero API quota. Only repositories with newer `pushed_at` timestamps fetch incremental branch commits and language totals.
 
-When enabled, the **Refresh organization activity** workflow collects data with GitHub credentials on a five-minute schedule. If collection or publication is delayed or disabled, Refresh can only show the last published data.
-
-If GitHub limits collection, the scheduled job keeps the last successful activity and its timestamp. It publishes a temporary `api_limit` notice with a UTC reset or retry time in Unix seconds. The dashboard also handles limits on the activity file itself. It shows a reset time only when one is provided. Otherwise it shows the next retry time. The page retries automatically when visible and online.
+If the browser hits GitHub's unauthenticated API rate limit, the page keeps the latest cached data, displays the inline reset time (`API limit reached (resets HH:MM UTC) · Updated ...`), and retries automatically once the limit resets. The **Refresh organization activity** workflow also rebuilds `data/activity.json` on a scheduled basis (`7,37 * * * *`) and on pushes to `main`.
 
 ## Local development
 
