@@ -14,6 +14,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
@@ -133,7 +134,7 @@ class GitHub:
                 if exc.code not in (500, 502, 503, 504) or attempt == 2:
                     raise
                 time.sleep(max(2 ** attempt, min(int(exc.headers.get("Retry-After", "0")), 60)))
-            except (TimeoutError, URLError):
+            except (TimeoutError, URLError, HTTPException):
                 if attempt == 2:
                     raise
                 time.sleep(2 ** attempt)
@@ -585,10 +586,26 @@ def collect(api, previous):
                    bio=FOUNDER_BIO, location=user_location(api, OWNER, user_cache),
                    website=found.get("blog") or None, x=X_URL, orcid=ORCID, email=CONTACT)
     people, member_access = members(api)
+    if member_access == "public":
+        prev_vis = (previous.get("visibility") or {}).get("members")
+        prev_members = previous.get("members") or []
+        if prev_vis in ("available", "partial") and prev_members:
+            merged = {}
+            for p in prev_members:
+                if p.get("login"):
+                    merged[p["login"].lower()] = dict(p)
+            for p in people:
+                key = p["login"].lower()
+                if key in merged:
+                    merged[key].update({k: v for k, v in p.items() if v is not None})
+                else:
+                    merged[key] = dict(p)
+            people = list(merged.values())
+            member_access = prev_vis
     if all(p["login"].lower() != OWNER for p in people):
         people.append({**actor(found), "role": "Owner"})
     for p in people:
-        p["location"] = user_location(api, p["login"], user_cache)
+        p["location"] = user_location(api, p["login"], user_cache) or p.get("location")
     followers = [{**actor(u), "location": user_location(api, u["login"], user_cache)}
                  for u in api.pages(f"/users/{ORG}/followers", public=True)]
     results = [collect_repo(api, repo) for repo in registered]
@@ -646,11 +663,20 @@ def collect(api, previous):
     org_data = dict(login=org["login"], name=clean(org.get("name")) or org["login"], description=clean(org["description"]),
                     url=org["html_url"], avatar=org["avatar_url"], created_at=org["created_at"],
                     followers=org["followers"], public_repos=len(repos))
+    collab_access = "available" if available == len(repos) else ("partial" if available else "unavailable")
+    if collab_access != "available":
+        prev_collab_vis = (previous.get("visibility") or {}).get("collaborators")
+        if prev_collab_vis == "available":
+            member_logins = {p["login"].lower() for p in people}
+            for p in previous.get("collaborators") or []:
+                login = (p.get("login") or "").lower()
+                if login and login not in member_logins and login not in ACTION_BOTS and not login.endswith("[bot]"):
+                    collaborators.setdefault(login, dict(p))
+            collab_access = "available"
     return dict(schema_version=2, window_days=(now - datetime.fromisoformat(since.replace("Z", "+00:00"))).days,
                 org=org_data, totals=totals, languages=dict(languages.most_common()), founder=founder,
                 repos=repos, members=people, followers=followers,
-                visibility=dict(members=member_access, collaborators="available" if available == len(repos)
-                                else ("partial" if available else "unavailable")),
+                visibility=dict(members=member_access, collaborators=collab_access),
                 collaborators=sorted(collaborators.values(), key=lambda p: p["login"].lower()),
                 contributors=[{**profiles[key], "commits": num} for key, num in authors.most_common()],
                 heatmap=dict(sorted(heat.items())), events=sorted(events, key=lambda e: (e["date"], e["url"]), reverse=True))

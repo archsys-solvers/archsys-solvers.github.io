@@ -683,7 +683,7 @@
       directory('Members', memberList, 'members', data.visibility?.members,
         collabList.length === 0 && collaboratorVisibility === 'available' ? '0 outside collaborators' : null)
     ];
-    if (collabList.length > 0 || ['partial', 'unavailable'].includes(collaboratorVisibility)) {
+    if (collabList.length > 0) {
       dirPanels.push(directory('Outside collaborators', collabList, 'collaborators', collaboratorVisibility));
     }
     dirPanels.push(directory('Followers', followerList, 'followers', undefined, 'GitHub community'));
