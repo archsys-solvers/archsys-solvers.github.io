@@ -1168,23 +1168,46 @@ a.org-person-link:focus-visible .org-contrib-login {
   margin-top: 10px;
 }
 
+.org-compute-stack .avatar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.25px dashed rgb(180 83 62 / .52);
+  pointer-events: none;
+  z-index: 2;
+  transition: border-color .16s ease-out;
+}
+
 .org-compute-stack .avatar:nth-child(1) {
   --fabric-raised-hi: #f6ede4;
   --fabric-text: #9a5534;
   --fabric-weave: 0.86;
 }
 
-.org-compute-stack .avatar:nth-child(1) .avatar__photo {
-  background: #ffffff;
-  padding: 3px;
-  box-sizing: border-box;
-  object-fit: contain;
-}
-
 .org-compute-stack .avatar:nth-child(2) {
   --fabric-raised-hi: #e8f0fe;
   --fabric-text: #2055c5;
   --fabric-weave: 0.84;
+}
+
+.org-compute-stack .avatar:nth-child(2)::after {
+  border-color: rgb(32 85 197 / .56);
+}
+
+.org-compute-stack .avatar:hover::after,
+.org-compute-stack .avatar:focus-visible::after {
+  border-color: rgb(180 83 62 / .82);
+}
+
+.org-compute-stack .avatar:nth-child(2):hover::after,
+.org-compute-stack .avatar:nth-child(2):focus-visible::after {
+  border-color: rgb(32 85 197 / .88);
+}
+
+.org-compute-stack .avatar__photo {
+  background: #ffffff;
+  object-fit: cover;
 }
 
 .org-compute-list {

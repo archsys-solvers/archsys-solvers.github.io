@@ -656,7 +656,7 @@
       org: 'CNRST · Morocco',
       status: 'Current',
       current: true,
-      avatar: 'https://avatars.githubusercontent.com/u/79306724?v=4',
+      avatar: 'assets/marwan-logo.png',
       url: 'https://hpc-wiki.readthedocs.io/fr/latest/',
       links: [
         { label: 'GitHub', url: 'https://github.com/HPC-MARWAN-Team' }
@@ -668,7 +668,7 @@
       org: 'UM6P · Morocco',
       status: 'Previous',
       current: false,
-      avatar: 'https://toubkal.um6p.ma/favicon.ico',
+      avatar: 'assets/toubkal-logo.png',
       url: 'https://toubkal.um6p.ma/',
       note: 'Earlier runs'
     }
