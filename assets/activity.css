@@ -193,7 +193,14 @@ h1, h2, h3 { text-wrap: balance; }
 }
 .commit-point-tip.is-below { transform: translate(-50%, 14px); }
 .commit-point-tip .tip-head { display: flex; align-items: center; gap: 6px; }
-.commit-point-tip .tip-repo-dot { width: 7.5px; height: 7.5px; flex: none; border-radius: 50%; }
+.commit-point-tip .tip-shape { width: 11px; height: 11px; flex: none; display: block; }
+.commit-point-tip .tip-kind {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #475569;
+  font: 500 .65rem/1.3 var(--mono);
+}
 .commit-point-tip strong { color: var(--ink); font-weight: 600; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commit-point-tip .tip-sha { margin-left: auto; padding: 1px 5px; border-radius: 4px; background: #f3f5f8; color: #475569; font-family: var(--mono); font-size: .67rem; }
 .commit-point-tip .tip-title { margin-top: 4px; color: #334155; font-weight: 450; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -304,7 +311,43 @@ h1, h2, h3 { text-wrap: balance; }
   border-top: 1px solid var(--line);
   background: var(--paper);
 }
-.commit-foot-hint { color: var(--muted); font: 400 .73rem/1.35 var(--sans); }
+.commit-shape-key {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.commit-shape-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #475569;
+  font: 500 .73rem/1.3 var(--sans);
+  cursor: pointer;
+}
+.commit-shape-btn:hover,
+.commit-shape-btn:focus-visible {
+  color: var(--accent);
+}
+.commit-shape-btn[aria-pressed="false"] {
+  opacity: .42;
+}
+.commit-shape-btn[aria-pressed="false"] span {
+  text-decoration: line-through;
+}
+.commit-shape-glyph {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--accent);
+}
+.commit-shape-btn[aria-pressed="false"] .commit-shape-glyph {
+  color: #94a3b8;
+}
 .sync-inline {
   display: inline-flex;
   align-items: center;
@@ -725,7 +768,7 @@ h3 { font-family: var(--display); font-size: .9rem; line-height: 1.32; font-weig
 }
 @media (max-width: 540px) {
   .commit-legend { grid-template-columns: minmax(0, 1fr); }
-  .commit-foot-hint { display: none; }
+  .commit-shape-key { gap: 4px 10px; }
   .sync-inline { width: 100%; margin-left: 0; justify-content: space-between; }
   .sync-meta { justify-content: flex-start; text-align: left; }
   #sync-notice { white-space: normal; }

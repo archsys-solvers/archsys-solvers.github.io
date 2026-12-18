@@ -14,6 +14,8 @@
   const moreBtn = byId('commit-series-more');
   const resetBtn = byId('commit-series-reset');
   const kbStatus = byId('commit-keyboard-status');
+  const unitCountEl = byId('commit-chart-unit-count');
+  const shapeButtons = [...figure.querySelectorAll('[data-commit-kind]')];
   const ranges = [...figure.querySelectorAll('[data-commit-range]')];
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const number = new Intl.NumberFormat('en-US');
@@ -51,6 +53,8 @@
 
   const colorCache = new Map(Object.entries(REPO_COLORS));
   const hidden = new Set();
+  const hiddenKinds = new Set();
+  const isPointVisible = p => !hidden.has(p.repo) && !hiddenKinds.has(p.kind);
   let spotlightRepo = null;
   let expandedRepos = false;
   let repoQuery = '';
@@ -131,39 +135,47 @@
     }
 
     let earliest = null;
-    const rawCommits = [];
+    const rawEvents = [];
     const maxAllowed = (Math.floor(Date.now() / DAY) + 1) * DAY;
     for (const ev of snapshot.events || []) {
-      if (ev.type !== 'commit' || !repoMap.has(ev.repo)) continue;
+      if ((ev.type !== 'commit' && ev.type !== 'pr') || !repoMap.has(ev.repo)) continue;
       const stamp = Date.parse(ev.date);
       if (!Number.isFinite(stamp) || stamp >= maxAllowed) continue;
       earliest = earliest === null ? stamp : Math.min(earliest, stamp);
-      rawCommits.push({ev, stamp});
+      rawEvents.push({ev, stamp});
     }
 
     [winStart, winEnd] = computeWindow(earliest);
     const span = Math.max(1, winEnd - winStart);
     points = [];
-    for (const {ev, stamp} of rawCommits) {
+    for (const {ev, stamp} of rawEvents) {
       if (stamp < winStart || stamp > winEnd) continue;
       const info = repoMap.get(ev.repo);
       info.count += 1;
       const d = new Date(stamp);
       const hour = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
       const lines = (ev.additions || 0) + (ev.deletions || 0);
-      const radius = Math.min(5.6, 3.6 + Math.log10(1 + lines) * 0.48);
+      const kind = ev.type === 'pr' ? 'pr' : (ev.is_merge === true ? 'merge' : 'commit');
+      const radius = kind === 'merge'
+        ? Math.min(5.2, 4.1 + Math.log10(1 + lines) * 0.28)
+        : kind === 'pr'
+          ? Math.min(5.2, 4.0 + Math.log10(1 + lines) * 0.28)
+          : Math.min(4.6, 2.9 + Math.log10(1 + lines) * 0.38);
       let hash = 0;
       const seed = ev.sha || ev.ref || ev.title || '';
       for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
       points.push({
         repo: ev.repo,
         color: info.color,
+        kind,
+        type: ev.type,
+        state: ev.state || '',
         stamp,
         xNorm: range === 'week' ? (Math.floor((stamp - winStart) / DAY) + .5) / 7 : (stamp - winStart) / span,
         hour,
         radius,
         hash,
-        title: ev.title || 'Commit',
+        title: ev.title || (ev.type === 'pr' ? 'Pull request' : 'Commit'),
         ref: ev.ref || (ev.sha ? ev.sha.slice(0, 7) : ''),
         url: safeCommitUrl(ev.url),
         additions: ev.additions,
@@ -172,7 +184,8 @@
         py: 0
       });
     }
-    points.sort((a, b) => a.stamp - b.stamp);
+    const kindOrder = { commit: 0, merge: 1, pr: 2 };
+    points.sort((a, b) => a.stamp - b.stamp || kindOrder[a.kind] - kindOrder[b.kind]);
 
     reposMeta = [...repoMap.values()].sort((a, b) =>
       b.count - a.count || b.allTime - a.allTime || a.name.localeCompare(b.name));
@@ -209,8 +222,13 @@
       }
     }
 
+    const kindCounts = new Map();
+    for (const p of points) {
+      if (!hiddenKinds.has(p.kind)) kindCounts.set(p.repo, (kindCounts.get(p.repo) || 0) + 1);
+    }
     const focusName = legend.contains(document.activeElement) ? document.activeElement.dataset.repo : null;
     legend.replaceChildren(...shownList.map(repo => {
+      const repoCount = kindCounts.get(repo.name) || 0;
       const li = document.createElement('li');
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -227,8 +245,8 @@
       name.title = repo.name;
       const val = document.createElement('span');
       val.className = 'commit-series-value';
-      val.textContent = number.format(repo.count);
-      btn.setAttribute('aria-label', `${repo.name}, ${number.format(repo.count)} ${repo.count === 1 ? 'commit' : 'commits'}`);
+      val.textContent = number.format(repoCount);
+      btn.setAttribute('aria-label', `${repo.name}, ${number.format(repoCount)} ${repoCount === 1 ? 'event' : 'events'}`);
       btn.append(dot, name, val);
       li.append(btn);
       return li;
@@ -245,16 +263,89 @@
   }
 
   function layoutCollisions(visiblePoints, left, right, top, bottom) {
-    const occupied = new Map();
-    for (const p of visiblePoints) {
-      const x = left + p.xNorm * (right - left);
-      const y = bottom - (p.hour / 24) * (bottom - top);
-      const cell = `${Math.round(x / 5)}/${Math.round(y / 5)}`;
-      const overlaps = occupied.get(cell) || 0;
-      occupied.set(cell, overlaps + 1);
-      const offset = overlaps === 0 ? 0 : Math.min(10, Math.ceil(overlaps / 2) * 3.2) * (overlaps % 2 ? 1 : -1);
-      p.px = Math.min(right - 4, Math.max(left + 4, x + offset));
-      p.py = Math.min(bottom - 3, Math.max(top + 3, y));
+    const gap = 2.4;
+    const maxSpread = range === 'week'
+      ? Math.max(20, Math.min(48, (right - left) / 14 - 3))
+      : range === 'days' ? 28 : 20;
+    const placed = [];
+
+    // Sort by anchor x so horizontal neighbors are scanned in a tiny local window.
+    const ordered = visiblePoints.map((p) => {
+      const baseX = left + p.xNorm * (right - left);
+      const baseY = Math.min(bottom - p.radius - 1, Math.max(top + p.radius + 1, bottom - (p.hour / 24) * (bottom - top)));
+      return { p, baseX, baseY };
+    }).sort((a, b) => a.baseX - b.baseX || a.baseY - b.baseY);
+
+    for (const item of ordered) {
+      const { p, baseX, baseY } = item;
+      const minX = Math.max(left + p.radius + 1, baseX - maxSpread);
+      const maxX = Math.min(right - p.radius - 1, baseX + maxSpread);
+      const clampedBase = Math.min(maxX, Math.max(minX, baseX));
+
+      // Collect horizontal forbidden intervals from nearby already-placed dots.
+      const blockers = [];
+      for (let i = placed.length - 1; i >= 0; i--) {
+        const q = placed[i];
+        if (clampedBase - q.px > maxSpread + p.radius + q.radius + gap + 6) continue;
+        const dy = baseY - q.py;
+        const minDist = p.radius + q.radius + gap;
+        if (Math.abs(dy) >= minDist) continue;
+        const dx = Math.sqrt(minDist * minDist - dy * dy);
+        blockers.push([q.px - dx, q.px + dx]);
+      }
+
+      let chosenX = clampedBase;
+      if (blockers.length) {
+        const isFree = (cand) => {
+          if (cand < minX || cand > maxX) return false;
+          for (let i = 0; i < blockers.length; i++) {
+            if (cand > blockers[i][0] + 0.01 && cand < blockers[i][1] - 0.01) return false;
+          }
+          return true;
+        };
+
+        if (!isFree(chosenX)) {
+          const candidates = [];
+          for (let i = 0; i < blockers.length; i++) {
+            candidates.push(blockers[i][0], blockers[i][1]);
+          }
+          candidates.push(minX, maxX);
+          let bestX = null;
+          let bestDist = Infinity;
+          for (const cand of candidates) {
+            if (!isFree(cand)) continue;
+            const d = Math.abs(cand - clampedBase);
+            if (d < bestDist) {
+              bestDist = d;
+              bestX = cand;
+            }
+          }
+          if (bestX !== null) {
+            chosenX = bestX;
+          } else {
+            // Dense burst fallback: pick the position in [minX, maxX] with least overlap.
+            let minPenalty = Infinity;
+            const steps = 16;
+            for (let s = 0; s <= steps; s++) {
+              const cand = minX + ((maxX - minX) * s) / steps;
+              let penalty = Math.abs(cand - clampedBase) * 0.08;
+              for (let i = 0; i < blockers.length; i++) {
+                if (cand > blockers[i][0] && cand < blockers[i][1]) {
+                  penalty += Math.min(cand - blockers[i][0], blockers[i][1] - cand);
+                }
+              }
+              if (penalty < minPenalty) {
+                minPenalty = penalty;
+                chosenX = cand;
+              }
+            }
+          }
+        }
+      }
+
+      p.px = chosenX;
+      p.py = baseY;
+      placed.push(p);
     }
   }
 
@@ -330,7 +421,7 @@
     const bottom = height - 26;
     if (right <= left || bottom <= top) return;
 
-    const visiblePoints = points.filter(p => !hidden.has(p.repo));
+    const visiblePoints = points.filter(isPointVisible);
     layoutCollisions(visiblePoints, left, right, top, bottom);
 
     const weekly = range === 'week';
@@ -404,7 +495,7 @@
 
     const cur = activePoint();
 
-    if (cur && !hidden.has(cur.repo)) {
+    if (cur && isPointVisible(cur)) {
       ctx.save();
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = 'rgba(32, 85, 197, 0.28)';
@@ -442,22 +533,90 @@
       const r = (isSelected ? p.radius + 1.4 : p.radius) * ease;
 
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(p.px, p.py, r, 0, Math.PI * 2);
-      ctx.fillStyle = p.color;
-      ctx.globalAlpha = dimmed ? 0.14 : (isSelected ? 0.98 : 0.86);
-      ctx.fill();
-      ctx.lineWidth = 1.15;
-      ctx.strokeStyle = '#ffffff';
-      ctx.globalAlpha = dimmed ? 0.24 : 0.96;
-      ctx.stroke();
-      if (isSelected) {
-        ctx.beginPath();
-        ctx.arc(p.px, p.py, r + 2.1, 0, Math.PI * 2);
-        ctx.lineWidth = 1.25;
-        ctx.strokeStyle = p.color;
-        ctx.globalAlpha = 0.85;
+      if (p.kind === 'merge') {
+        const arm = r * 1.12;
+        const traceStar = () => {
+          ctx.beginPath();
+          for (let i = 0; i < 3; i++) {
+            const ang = (Math.PI / 2) + (i * Math.PI) / 3;
+            const dx = Math.cos(ang) * arm;
+            const dy = Math.sin(ang) * arm;
+            ctx.moveTo(p.px - dx, p.py - dy);
+            ctx.lineTo(p.px + dx, p.py + dy);
+          }
+        };
+        ctx.lineCap = 'round';
+        traceStar();
+        ctx.lineWidth = isSelected ? 4.1 : 3.3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = dimmed ? 0.24 : 0.96;
         ctx.stroke();
+
+        traceStar();
+        ctx.lineWidth = isSelected ? 2.15 : 1.7;
+        ctx.strokeStyle = p.color;
+        ctx.globalAlpha = dimmed ? 0.18 : (isSelected ? 1 : 0.92);
+        ctx.stroke();
+
+        if (isSelected) {
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, arm + 2.4, 0, Math.PI * 2);
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = p.color;
+          ctx.globalAlpha = 0.85;
+          ctx.stroke();
+        }
+      } else if (p.kind === 'pr') {
+        const d = r * 1.16;
+        const traceDiamond = (size) => {
+          ctx.beginPath();
+          ctx.moveTo(p.px, p.py - size);
+          ctx.lineTo(p.px + size, p.py);
+          ctx.lineTo(p.px, p.py + size);
+          ctx.lineTo(p.px - size, p.py);
+          ctx.closePath();
+        };
+        ctx.lineJoin = 'round';
+        traceDiamond(d);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = dimmed ? 0.14 : (isSelected ? 0.98 : 0.9);
+        ctx.fill();
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = dimmed ? 0.24 : 0.96;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, Math.max(1.15, r * 0.28), 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = dimmed ? 0.35 : 0.96;
+        ctx.fill();
+
+        if (isSelected) {
+          traceDiamond(d + 2.5);
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = p.color;
+          ctx.globalAlpha = 0.85;
+          ctx.stroke();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, r, 0, Math.PI * 2);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = dimmed ? 0.14 : (isSelected ? 0.98 : 0.86);
+        ctx.fill();
+        ctx.lineWidth = 1.15;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = dimmed ? 0.24 : 0.96;
+        ctx.stroke();
+        if (isSelected) {
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, r + 2.1, 0, Math.PI * 2);
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = p.color;
+          ctx.globalAlpha = 0.85;
+          ctx.stroke();
+        }
       }
       ctx.restore();
     };
@@ -467,8 +626,44 @@
       for (const p of visiblePoints) if (p.repo === spotlightRepo) drawPoint(p, false);
     } else {
       for (const p of visiblePoints) if (p !== cur) drawPoint(p, false);
-      if (cur && !hidden.has(cur.repo)) drawPoint(cur, false);
+      if (cur && isPointVisible(cur)) drawPoint(cur, false);
     }
+  }
+
+  function makeShapeSvg(kind, color) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'tip-shape');
+    svg.setAttribute('viewBox', '0 0 12 12');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.color = color;
+    if (kind === 'merge') {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', 'M6 1.8v8.4M2.36 3.9l7.28 4.2M9.64 3.9 2.36 8.1');
+      path.setAttribute('stroke', 'currentColor');
+      path.setAttribute('stroke-width', '1.75');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('fill', 'none');
+      svg.append(path);
+    } else if (kind === 'pr') {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', 'M6 1.2 10.8 6 6 10.8 1.2 6Z');
+      path.setAttribute('fill', 'currentColor');
+      const inner = document.createElementNS(ns, 'circle');
+      inner.setAttribute('cx', '6');
+      inner.setAttribute('cy', '6');
+      inner.setAttribute('r', '1.3');
+      inner.setAttribute('fill', '#ffffff');
+      svg.append(path, inner);
+    } else {
+      const circle = document.createElementNS(ns, 'circle');
+      circle.setAttribute('cx', '6');
+      circle.setAttribute('cy', '6');
+      circle.setAttribute('r', '3.6');
+      circle.setAttribute('fill', 'currentColor');
+      svg.append(circle);
+    }
+    return svg;
   }
 
   function showPointTip(p, isPinned = false) {
@@ -482,9 +677,7 @@
     }
     tip.classList.toggle('is-pinned', isPinned);
     canvas.style.cursor = 'pointer';
-    const dot = document.createElement('span');
-    dot.className = 'tip-repo-dot';
-    dot.style.backgroundColor = p.color;
+    const shapeIcon = makeShapeSvg(p.kind, p.color);
     const repoEl = document.createElement('strong');
     repoEl.textContent = p.repo;
     const shaEl = document.createElement('span');
@@ -492,7 +685,7 @@
     shaEl.textContent = p.ref;
     const head = document.createElement('div');
     head.className = 'tip-head';
-    head.append(dot, repoEl, shaEl);
+    head.append(shapeIcon, repoEl, shaEl);
 
     const titleEl = document.createElement('div');
     titleEl.className = 'tip-title';
@@ -500,6 +693,12 @@
 
     const metaEl = document.createElement('div');
     metaEl.className = 'tip-meta';
+    if (p.kind !== 'commit') {
+      const kindEl = document.createElement('span');
+      kindEl.className = 'tip-kind';
+      kindEl.textContent = p.kind === 'merge' ? 'Merge' : ('PR' + (p.state ? ' · ' + p.state : ''));
+      metaEl.append(kindEl);
+    }
     const timeSpan = document.createElement('span');
     timeSpan.textContent = fmtWeekDay(p.stamp) + ' · ' + fmtTime(p.stamp);
     metaEl.append(timeSpan);
@@ -522,7 +721,7 @@
       linkEl.href = p.url;
       linkEl.target = '_blank';
       linkEl.rel = 'noopener noreferrer';
-      linkEl.textContent = 'View commit on GitHub \u2197';
+      linkEl.textContent = (p.kind === 'pr' ? 'View pull request on GitHub \u2197' : 'View commit on GitHub \u2197');
       nodes.push(linkEl);
     }
 
@@ -570,22 +769,37 @@
   }
 
   function updateSummary() {
-    if (pinnedPoint && hidden.has(pinnedPoint.repo)) pinnedPoint = null;
+    if (pinnedPoint && !isPointVisible(pinnedPoint)) pinnedPoint = null;
     const cur = activePoint();
-    const shownCur = cur && !hidden.has(cur.repo) ? cur : null;
-    const visiblePoints = points.filter(p => !hidden.has(p.repo));
+    const shownCur = cur && isPointVisible(cur) ? cur : null;
+    const visiblePoints = points.filter(isPointVisible);
     const scopedPoints = spotlightRepo
       ? visiblePoints.filter(p => p.repo === spotlightRepo)
       : visiblePoints;
     byId('commit-chart-count').textContent = number.format(scopedPoints.length);
+    if (unitCountEl) {
+      const activeKinds = ['commit', 'merge', 'pr'].filter(k => !hiddenKinds.has(k));
+      const n = scopedPoints.length;
+      if (activeKinds.length === 1) {
+        const k = activeKinds[0];
+        unitCountEl.textContent = k === 'commit' ? (n === 1 ? 'commit' : 'commits')
+          : k === 'merge' ? (n === 1 ? 'merge' : 'merges')
+          : (n === 1 ? 'pull request' : 'pull requests');
+      } else {
+        unitCountEl.textContent = n === 1 ? 'event' : 'events';
+      }
+    }
+    for (const btn of shapeButtons) {
+      btn.setAttribute('aria-pressed', String(!hiddenKinds.has(btn.dataset.commitKind)));
+    }
     renderKpis(scopedPoints);
     renderDateSpan(byId('commit-chart-dates'), winStart, winEnd, shownCur ? shownCur.stamp : null);
 
-    if (resetBtn) resetBtn.hidden = hidden.size === 0;
+    if (resetBtn) resetBtn.hidden = hidden.size === 0 && hiddenKinds.size === 0;
     const msg = byId('commit-chart-message');
     msg.textContent = !reposMeta.length ? 'No public repositories'
-      : hidden.size === reposMeta.length ? 'Select a repository below to show its commits'
-      : !visiblePoints.length ? 'No commits in this period' : '';
+      : hidden.size === reposMeta.length || hiddenKinds.size === 3 ? 'Select a repository or event type below to show activity'
+      : !visiblePoints.length ? 'No activity in this period' : '';
     msg.hidden = !msg.textContent;
 
     renderLegend();
@@ -673,8 +887,21 @@
     }
   });
 
+  for (const btn of shapeButtons) {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.commitKind;
+      if (!kind) return;
+      if (hiddenKinds.has(kind)) hiddenKinds.delete(kind);
+      else hiddenKinds.add(kind);
+      if (hoveredPoint && !isPointVisible(hoveredPoint)) hoveredPoint = null;
+      if (pinnedPoint && !isPointVisible(pinnedPoint)) pinnedPoint = null;
+      updateSummary();
+    });
+  }
+
   resetBtn?.addEventListener('click', () => {
     hidden.clear();
+    hiddenKinds.clear();
     pinnedPoint = null;
     spotlightRepo = null;
     updateSummary();
@@ -689,7 +916,7 @@
     let bestDist = event.pointerType === 'touch' ? 18 : 14;
     for (let i = points.length - 1; i >= 0; i--) {
       const p = points[i];
-      if (hidden.has(p.repo)) continue;
+      if (!isPointVisible(p)) continue;
       const d = Math.hypot(mx - p.px, my - p.py);
       if (d < bestDist) {
         bestDist = d;
@@ -766,7 +993,7 @@
       return;
     }
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    const visible = points.filter(p => !hidden.has(p.repo));
+    const visible = points.filter(isPointVisible);
     if (!visible.length) return;
     event.preventDefault();
     const index = visible.indexOf(cur);

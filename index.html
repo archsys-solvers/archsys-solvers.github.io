@@ -22,14 +22,14 @@
   <link rel="modulepreload" href="assets/dither.js?v=1">
   <link rel="modulepreload" href="assets/cloth-sheet.js?v=1">
   <link rel="modulepreload" href="assets/zipper-engine.js?v=2">
-  <link rel="stylesheet" href="assets/activity.css?v=54">
+  <link rel="stylesheet" href="assets/activity.css?v=55">
   <link rel="stylesheet" href="assets/feed.css?v=43">
   <link rel="stylesheet" href="assets/organization.css?v=55">
   <link rel="stylesheet" href="assets/avatar.css?v=3">
   <link rel="stylesheet" href="assets/zipper.css?v=3">
   <link rel="stylesheet" href="assets/globe.css?v=3">
   <script defer src="assets/hub.js?v=39"></script>
-  <script defer src="assets/commit-chart.js?v=40"></script>
+  <script defer src="assets/commit-chart.js?v=43"></script>
   <script defer src="assets/avatar.js?v=4"></script>
   <script defer src="assets/organization.js?v=61"></script>
   <script defer src="assets/activity.js?v=55"></script>
@@ -162,7 +162,7 @@
           <figcaption class="commit-figure-head">
             <div class="commit-head-titles">
               <h2 id="commit-chart-heading">Commit activity</h2>
-              <p id="commit-chart-unit">Commits by date and UTC hour</p>
+              <p id="commit-chart-unit">Commits, merges, and pull requests by UTC hour</p>
             </div>
             <div class="commit-ranges" role="group" aria-label="Commit chart time range">
               <button type="button" data-commit-range="week" aria-pressed="false" disabled>7 days</button>
@@ -174,7 +174,7 @@
           <div class="commit-figure-body">
             <div class="commit-graph">
               <div class="commit-graph-meta">
-                <div class="commit-metric"><strong id="commit-chart-count">...</strong><span>commits</span></div>
+                <div class="commit-metric"><strong id="commit-chart-count">...</strong><span id="commit-chart-unit-count">events</span></div>
                 <div class="calendar-kpis commit-kpis" id="commit-kpis" aria-live="polite"></div>
                 <p id="commit-chart-dates">Loading public history</p>
               </div>
@@ -202,7 +202,24 @@
             </div>
           </div>
           <div class="commit-figure-foot">
-            <span class="commit-foot-hint">Select a point to inspect commit details</span>
+            <div class="commit-shape-key" id="commit-shape-key" role="group" aria-label="Filter chart by event type">
+              <button type="button" class="commit-shape-btn" data-commit-kind="commit" aria-pressed="true">
+                <svg class="commit-shape-glyph" viewBox="0 0 12 12" aria-hidden="true">
+                  <circle cx="6" cy="6" r="3.4" fill="currentColor" />
+                </svg><span>Commit</span>
+              </button>
+              <button type="button" class="commit-shape-btn" data-commit-kind="merge" aria-pressed="true">
+                <svg class="commit-shape-glyph" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M6 1.8v8.4M2.36 3.9l7.28 4.2M9.64 3.9 2.36 8.1" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" fill="none" />
+                </svg><span>Merge</span>
+              </button>
+              <button type="button" class="commit-shape-btn" data-commit-kind="pr" aria-pressed="true">
+                <svg class="commit-shape-glyph" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M6 1.4 10.6 6 6 10.6 1.4 6Z" fill="currentColor" />
+                  <circle cx="6" cy="6" r="1.25" fill="#ffffff" />
+                </svg><span>Pull request</span>
+              </button>
+            </div>
             <div class="sync-inline" id="sync-controls" data-state="loading">
               <span class="sync-meta">
                 <span id="sync-notice" role="status" hidden></span>
