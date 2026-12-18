@@ -21,6 +21,7 @@
   }
 
   function safeWebUrl(value) {
+    if (typeof value === 'string' && /^assets\/[\w./-]+$/.test(value)) return value;
     try {
       const parsed = new URL(value);
       if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
