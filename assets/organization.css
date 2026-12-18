@@ -1168,6 +1168,168 @@ a.org-person-link:focus-visible .org-contrib-login {
   margin-top: 10px;
 }
 
+.org-compute-stack .avatar:nth-child(1) {
+  --fabric-raised-hi: #f6ede4;
+  --fabric-text: #9a5534;
+  --fabric-weave: 0.86;
+}
+
+.org-compute-stack .avatar:nth-child(1) .avatar__photo {
+  background: #ffffff;
+  padding: 3px;
+  box-sizing: border-box;
+  object-fit: contain;
+}
+
+.org-compute-stack .avatar:nth-child(2) {
+  --fabric-raised-hi: #e8f0fe;
+  --fabric-text: #2055c5;
+  --fabric-weave: 0.84;
+}
+
+.org-compute-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid #edf1f5;
+  padding-top: 6px;
+}
+
+.org-compute-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 2px;
+  min-width: 0;
+}
+
+.org-compute-item + .org-compute-item {
+  border-top: 1px solid #f1f5f9;
+}
+
+.org-compute-mark {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+}
+
+.org-compute-mark.is-current {
+  border-color: #d6e2f7;
+  background: #f4f7fd;
+  color: var(--org-blue);
+}
+
+.org-compute-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
+.org-compute-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.org-compute-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.org-compute-name {
+  margin: 0;
+  font: 500 .82rem/1.3 var(--org-sans);
+  color: var(--org-ink);
+}
+
+.org-compute-title-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.org-compute-title-link svg {
+  width: 12px;
+  height: 12px;
+  color: #94a3b8;
+  flex: 0 0 12px;
+}
+
+.org-compute-title-link:hover,
+.org-compute-title-link:focus-visible {
+  color: var(--org-blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.org-compute-title-link:hover svg,
+.org-compute-title-link:focus-visible svg {
+  color: var(--org-blue);
+}
+
+.org-compute-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--org-muted);
+  font: .68rem/1.3 var(--org-mono);
+  white-space: nowrap;
+}
+
+.org-compute-state.is-current {
+  color: var(--org-ink);
+}
+
+.org-compute-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c6362b;
+  flex: 0 0 6px;
+}
+
+.org-compute-dot.is-current {
+  background: var(--emerald, #216e39);
+}
+
+.org-compute-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  margin: 0;
+  color: #64748b;
+  font: .69rem/1.35 var(--org-mono);
+}
+
+.org-compute-sep {
+  color: #cbd5e1;
+}
+
+.org-compute-meta-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.org-compute-meta-link:hover,
+.org-compute-meta-link:focus-visible {
+  color: var(--org-blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .org-repo-card {
     transition: transform .16s ease-out, border-color .16s ease-out;
@@ -1178,11 +1340,13 @@ a.org-person-link:focus-visible .org-contrib-login {
     border-color: #cbd5e1;
   }
 
-  .org-repo-title-link svg {
+  .org-repo-title-link svg,
+  .org-compute-title-link svg {
     transition: transform .16s ease-out, color .16s ease-out;
   }
 
-  .org-repo-title-link:hover svg {
+  .org-repo-title-link:hover svg,
+  .org-compute-title-link:hover svg {
     transform: translate(1.5px, -1.5px);
   }
 

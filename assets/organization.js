@@ -32,6 +32,7 @@
     pin: 'M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
     orcid: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 10.5v5M8.5 8v.01M11.5 15.5v-5h2.2a2.5 2.5 0 0 1 0 5h-2.2Z',
     pulse: 'M3 12h4l2.4-6 3.6 12 2.4-6H21',
+    server: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6Zm0 9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3Zm4-7.5h.01M8 16.5h.01',
     x: 'M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z'
   };
 
@@ -648,6 +649,87 @@
   let orgPainted = false;
   let founderZipOpen = false;
 
+  const COMPUTE_RESOURCES = [
+    {
+      name: 'HPC-MARWAN',
+      login: 'HPC-MARWAN-Team',
+      org: 'CNRST · Morocco',
+      status: 'Current',
+      current: true,
+      avatar: 'https://avatars.githubusercontent.com/u/79306724?v=4',
+      url: 'https://hpc-wiki.readthedocs.io/fr/latest/',
+      links: [
+        { label: 'GitHub', url: 'https://github.com/HPC-MARWAN-Team' }
+      ]
+    },
+    {
+      name: 'Toubkal',
+      login: 'Toubkal',
+      org: 'UM6P · Morocco',
+      status: 'Previous',
+      current: false,
+      avatar: 'https://toubkal.um6p.ma/favicon.ico',
+      url: 'https://toubkal.um6p.ma/',
+      note: 'Earlier runs'
+    }
+  ];
+
+  function computeResourcesPanel(resources) {
+    const heading = el('h3', '', 'Compute resources');
+    heading.id = 'compute-resources-heading';
+    const stack = resources.length && window.FabricAvatar
+      ? window.FabricAvatar.createAvatarStack([...resources].reverse(), {
+          label: 'Compute resources',
+          size: 'sm',
+          maxVisible: 5,
+          align: 'right',
+          ownerHandle: '',
+          getStatus: (item) => (item.current ? 'online' : 'busy'),
+          getTooltip: (item) => ({
+            title: item.name,
+            subtitle: [item.status, item.org].filter(Boolean).join(' · ')
+          })
+        })
+      : null;
+    if (stack) stack.classList.add('org-compute-stack');
+    const headLeft = el('div', 'org-dir-head-meta',
+      el('div', 'org-dir-title-wrap', heading, el('span', 'org-count-pill', number.format(resources.length))),
+      el('span', 'org-panel-note', 'HPC acknowledgments'));
+    const head = el('div', 'org-panel-head org-dir-head', headLeft, stack);
+    const newTabLink = (url, className, ...content) => {
+      const node = link(url, className, ...content);
+      if (node.tagName === 'A') {
+        node.target = '_blank';
+        node.rel = 'noopener noreferrer';
+      }
+      return node;
+    };
+    const items = resources.map(item => {
+      const mark = el('span', 'org-compute-mark' + (item.current ? ' is-current' : ''), icon('server'));
+      mark.setAttribute('aria-hidden', 'true');
+      const titleNode = item.url
+        ? el('h4', 'org-compute-name', newTabLink(item.url, 'org-compute-title-link', el('span', '', item.name), icon('arrowUpRight')))
+        : el('h4', 'org-compute-name', item.name);
+      const statusDot = el('i', 'org-compute-dot' + (item.current ? ' is-current' : ''));
+      statusDot.setAttribute('aria-hidden', 'true');
+      const top = el('div', 'org-compute-top',
+        titleNode,
+        el('small', 'org-compute-state' + (item.current ? ' is-current' : ''), statusDot, item.status));
+      const detailParts = [el('span', '', item.org)];
+      for (const extra of item.links || []) {
+        detailParts.push(el('span', 'org-compute-sep', '·'), newTabLink(extra.url, 'org-compute-meta-link', extra.label));
+      }
+      if (item.note) {
+        detailParts.push(el('span', 'org-compute-sep', '·'), el('span', '', item.note));
+      }
+      const meta = el('p', 'org-compute-meta', ...detailParts);
+      return el('article', 'org-compute-item', mark, el('div', 'org-compute-body', top, meta));
+    });
+    const panel = el('section', 'org-panel org-directory org-compute-panel', head, el('div', 'org-compute-list', ...items));
+    panel.setAttribute('aria-labelledby', 'compute-resources-heading');
+    return panel;
+  }
+
   function renderOrganization(data) {
     if (!data) return;
     if (!orgPainted) {
@@ -681,7 +763,8 @@
     const collaboratorVisibility = data.visibility?.collaborators;
     const dirPanels = [
       directory('Members', memberList, 'members', data.visibility?.members,
-        collabList.length === 0 && collaboratorVisibility === 'available' ? '0 outside collaborators' : null)
+        collabList.length === 0 && collaboratorVisibility === 'available' ? '0 outside collaborators' : null),
+      computeResourcesPanel(COMPUTE_RESOURCES)
     ];
     if (collabList.length > 0) {
       dirPanels.push(directory('Outside collaborators', collabList, 'collaborators', collaboratorVisibility));
