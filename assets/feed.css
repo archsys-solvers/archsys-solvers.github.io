@@ -482,6 +482,15 @@
   color: #244f9a;
 }
 
+@media (forced-colors: active) {
+  .activity-tabs button[aria-selected="true"]::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 2px solid currentColor;
+  }
+}
+
 #activity-tab-line {
   position: absolute;
   bottom: 0;
@@ -633,6 +642,11 @@
 .activity-row .merged {
   --tone: #7547a1;
   --tint: #f3edf9;
+}
+
+.activity-row .tagged {
+  --tone: #1d4ed8;
+  --tint: #eff6ff;
 }
 
 .activity-row .closed {
@@ -985,7 +999,8 @@
 
 @media (max-width: 440px) {
   .activity-tabs {
-    gap: 6px;
+    gap: 10px;
+    justify-content: space-between;
   }
 
   .activity-tabs button {
@@ -994,10 +1009,6 @@
     gap: 4px;
     padding: 7px 2px 10px;
     font-size: .8rem;
-  }
-
-  .activity-tabs {
-    justify-content: space-between;
   }
 
   .activity-row {

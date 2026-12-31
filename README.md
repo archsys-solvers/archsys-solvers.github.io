@@ -9,10 +9,10 @@ Public engineering activity dashboard and organization portal for **[archsys-sol
 
 ## What is on the dashboard
 
-* **Commit activity scatter chart:** Plots public commits by date and UTC hour across `7 days`, `30 days` (default), `12 weeks`, and `All time`, with repository filtering, keyboard navigation, and click-to-inspect commit cards linking directly to GitHub.
+* **Commit activity scatter chart:** Plots public commits, merges, pull requests, and tags by date and UTC hour across `7 days`, `30 days` (default), `12 weeks`, and `All time`, with repository filtering, keyboard navigation, and click-to-inspect event cards linking directly to GitHub.
 * **Activity overview &amp; contribution telemetry:** Six organization totals (repositories, commits, pull requests, issues, members, followers) above a full-width emerald contribution chart with `30D`, `60D`, `90D`, `6M`, and `1Y` windows.
 * **Language &amp; repository breakdown:** Byte-accurate language distribution across all public repositories alongside 12-month commit rankings.
-* **Searchable activity timeline:** Filterable log of commits, pull requests, merges, and issues by repository, contributor, date slice, or search text.
+* **Searchable activity timeline:** Filterable log of commits, pull requests, merges, tags/releases, and issues by repository, contributor, date slice, or search text.
 * **Repositories &amp; people directory:** Repository cards with CI status, branch/tag counts, and language breakdown, plus founder, contributor, member, and follower directories.
 
 ## Project layout

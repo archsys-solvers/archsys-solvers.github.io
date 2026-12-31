@@ -67,6 +67,15 @@ def iso(value):
     return value.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def utc_iso(value):
+    if not value:
+        return None
+    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return iso(dt.astimezone(timezone.utc))
+
+
 def actor(raw, fallback=None):
     raw = raw or {}
     return {"login": clean(raw.get("login") or fallback or "Unknown author"),
@@ -300,33 +309,43 @@ def publication_events(api, repo, path):
     for rel in api.pages(path + "/releases", public=True):
         if rel.get("draft") is False and rel["published_at"]:
             yield dict(type="release", repo=repo["name"], ref=clean(rel["tag_name"]),
-                       title=clean(rel["name"] or rel["tag_name"]), date=rel["published_at"],
-                       url=rel["html_url"], author=actor(rel["author"]))
+                       title=clean(rel["name"] or rel["tag_name"]), body=clean(rel.get("body")),
+                       date=utc_iso(rel["published_at"]), url=rel["html_url"], author=actor(rel["author"]))
     for m in api.pages(path + "/milestones", {"state": "all"}, public=True):
         yield dict(type="milestone", repo=repo["name"], ref=f"#{m['number']}", number=m["number"],
-                   title=clean(m["title"]), date=m["closed_at"] or m["created_at"], url=m["html_url"],
-                   author=actor(m["creator"]), state=m["state"], created_at=m["created_at"],
-                   updated_at=m["updated_at"], closed_at=m["closed_at"], due_on=m["due_on"])
+                   title=clean(m["title"]), date=utc_iso(m["closed_at"] or m["created_at"]), url=m["html_url"],
+                   author=actor(m["creator"]), state=m["state"], created_at=utc_iso(m["created_at"]),
+                   updated_at=utc_iso(m["updated_at"]), closed_at=utc_iso(m["closed_at"]), due_on=utc_iso(m["due_on"]))
 
 
 def tag_events(api, repo):
     selection = """
     refs(refPrefix:"refs/tags/",first:100,after:$after) { nodes { name target {
-      ... on Tag { tagger { date user { LOGIN_FIELDS } } target { oid } }
-      ... on Commit { committedDate author { user { LOGIN_FIELDS } } }
+      ... on Tag { oid message tagger { date name email user { LOGIN_FIELDS } }
+        target { oid ... on Commit { committedDate author { name email user { LOGIN_FIELDS } } } } }
+      ... on Commit { oid committedDate author { name email user { LOGIN_FIELDS } } }
     } } PAGINATION }
     """.replace("LOGIN_FIELDS", ACTOR).replace("PAGINATION", PAGE)
     for ref in api.connection(repo, "", {}, selection, "refs"):
-        target = ref["target"]
+        target = ref["target"] or {}
         tagger = target.get("tagger") or {}
-        date = tagger.get("date") or target.get("committedDate")
+        inner = target.get("target") or {}
+        raw_date = tagger.get("date") or target.get("committedDate") or inner.get("committedDate")
+        date = utc_iso(raw_date)
         if not date:
             continue
         name = ref["name"]
+        commit_sha = inner.get("oid") or (target.get("oid") if "committedDate" in target else None)
+        git_author = tagger if (tagger.get("user") or tagger.get("email") or tagger.get("name")) else (
+            target.get("author") or inner.get("author") or {}
+        )
+        raw_msg = clean(target.get("message"))
+        body = "" if raw_msg == clean(name) else raw_msg
         url = repo["html_url"] + "/releases/tag/" + quote(name, safe="")
-        yield dict(type="tag", repo=repo["name"], ref=clean(name), title=clean(name), date=date,
+        yield dict(type="tag", repo=repo["name"], ref=clean(name), title=clean(name),
+                   sha=commit_sha, body=body, date=date,
                    date_kind="tagged" if tagger.get("date") else "commit",
-                   url=url, author=actor(tagger.get("user") or (target.get("author") or {}).get("user")))
+                   url=url, _git_author=git_author, author=actor(git_author.get("user"), git_author.get("name")))
 
 
 def rest_commit(row):
@@ -420,9 +439,11 @@ def rest_tags(api, repo, path, commits):
         name = tag["name"]
         sha = tag["commit"]["sha"]
         commit = commits.get(sha) or rest_commit(api.get(path + "/commits/" + quote(sha, safe=""), public=True))
-        yield dict(type="tag", repo=repo["name"], ref=clean(name), title=clean(name), date=commit["committedDate"],
+        git_author = commit.get("author") or {}
+        yield dict(type="tag", repo=repo["name"], ref=clean(name), title=clean(name),
+                   sha=sha, body="", date=utc_iso(commit["committedDate"]),
                    date_kind="commit", url=repo["html_url"] + "/releases/tag/" + quote(name, safe=""),
-                   author=actor(commit["author"].get("user")))
+                   _git_author=git_author, author=actor(git_author.get("user"), git_author.get("name")))
 
 
 def docs_link(api, repo, path):
@@ -456,11 +477,30 @@ def collect_repo(api, repo):
     issues = list(issue_events(api, repo, path))
     publications = list(publication_events(api, repo, path))
     releases = [e for e in publications if e["type"] == "release"]
+    milestones = [e for e in publications if e["type"] != "release"]
+    releases_by_ref = {rel["ref"]: rel for rel in releases if rel.get("ref")}
+    merged_tags = []
+    for t in tags:
+        rel = releases_by_ref.pop(t["ref"], None)
+        if rel:
+            rel_title = rel["title"] if rel.get("title") and rel["title"] != t["ref"] else t["title"]
+            t = {
+                **t,
+                "title": rel_title,
+                "body": rel.get("body") or t.get("body") or "",
+                "url": rel.get("url") or t["url"],
+                "is_release": True,
+                "released_at": rel.get("date"),
+            }
+            if rel.get("author") and rel["author"].get("url"):
+                t["author"] = rel["author"]
+        merged_tags.append(t)
+    unmatched_releases = list(releases_by_ref.values())
 
     def latest(rows):
         if rows:
             e = max(rows, key=lambda row: row["date"])
-            return {"name": e["title"], "url": e["url"], "date": e["date"], "type": e["type"]}
+            return {"name": e["ref"] or e["title"], "title": e["title"], "url": e["url"], "date": e["date"], "type": "release" if e.get("is_release") else e["type"]}
 
     runs = api.optional(path + "/actions/runs", {"per_page": 1}, public=True)
     ci = None
@@ -485,11 +525,11 @@ def collect_repo(api, repo):
                     forks=detail["forks_count"], watchers=detail["subscribers_count"], issues=len(issues),
                     open_issues=sum(i["state"] == "open" for i in issues), prs=len(pulls),
                     open_prs=sum(p["state"] == "open" for p in pulls), merges=sum(p["state"] == "merged" for p in pulls),
-                    commits=len(commits), pushed_at=detail["pushed_at"],
+                    commits=len(commits), tags=len(merged_tags) + len(unmatched_releases), pushed_at=detail["pushed_at"],
                     archived=detail["archived"], fork=detail["fork"], docs_url=docs_link(api, repo, path), ci=ci, ci_status=ci_status,
-                    latest_release=latest(releases) or latest(tags), latest_tag=latest(tags))
+                    latest_release=latest(releases) or latest(merged_tags), latest_tag=latest(merged_tags))
     outside = api.optional(path + "/collaborators", {"affiliation": "outside"}, pages=True)
-    return metadata, commits, pulls + issues + publications + tags, outside
+    return metadata, commits, pulls + issues + milestones + unmatched_releases + merged_tags, outside
 
 
 def members(api):
@@ -620,6 +660,10 @@ def collect(api, previous):
     authors, languages = Counter(), Counter()
     available = 0
     for metadata, commits, items, outside in results:
+        for ev in items:
+            git_author = ev.pop("_git_author", None)
+            if git_author and not (ev.get("author") or {}).get("url"):
+                ev["author"] = resolve_author(git_author, emails, names, profiles)
         metadata["commits_year"] = 0
         for field in ("additions", "deletions"):
             quantities = [c[field] for c in commits.values()]
@@ -651,7 +695,7 @@ def collect(api, previous):
         events.extend(items)
 
     repos.sort(key=lambda r: (r["name"] in META_REPOS, -r["commits_year"], -r["stars"], -r["commits"], r["name"].lower()))
-    totals = {key: sum(r[key] for r in repos) for key in ("stars", "forks", "watchers", "commits", "prs", "merges", "issues")}
+    totals = {key: sum(r.get(key, 0) for r in repos) for key in ("stars", "forks", "watchers", "commits", "prs", "merges", "issues", "tags")}
     totals["repos"] = len(repos)
     totals["members"] = len(people)
     totals["contributors"] = len(authors)

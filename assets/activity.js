@@ -7,7 +7,7 @@
   const PROJECTS = 'https://github.com/' + ORG;
   const DAY = 86400000;
   const PAGE_SIZE = 8;
-  const tabs = { all: 'All', commit: 'Commits', pr: 'Pull requests', merge: 'Merges', issue: 'Issues' };
+  const tabs = { all: 'All', commit: 'Commits', pr: 'Pull requests', merge: 'Merges', tag: 'Tags', issue: 'Issues' };
   const RANGES = {
     '30d': { days: 30, step: 1, barMax: '20px', text: 'past 30 days', kernel: [0.18, 0.58, 1, 0.58, 0.18] },
     '60d': { days: 60, step: 1, barMax: '13px', text: 'past 60 days', kernel: [0.1, 0.34, 0.76, 1, 0.76, 0.34, 0.1] },
@@ -64,10 +64,17 @@
   }
 
   const dateOf = (stamp) => new Date(stamp);
+  const utcIso = (stamp) => {
+    const ms = Date.parse(stamp || '');
+    return Number.isFinite(ms) ? new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z') : '';
+  };
   const dayKey = (stamp) => dateOf(stamp).toISOString().slice(0, 10);
   const isMerge = (e) => (e.type === 'pr' && e.state === 'merged') || (e.type === 'commit' && e.is_merge === true);
-  const matchesTab = (e, tab) => tab === 'all' || tab === e.type || (tab === 'merge' && isMerge(e));
-  const eventKey = (e) => [e.repo, e.type, e.sha || e.number || e.url].join('/');
+  const isTag = (e) => e.type === 'tag' || e.type === 'release';
+  const matchesTab = (e, tab) => tab === 'all' || tab === e.type || (tab === 'merge' && isMerge(e)) || (tab === 'tag' && isTag(e));
+  const eventKey = (e) => isTag(e)
+    ? [e.repo, 'tag', e.ref || e.url].join('/')
+    : [e.repo, e.type, e.sha || e.number || e.url].join('/');
   const orgUrl = (name) => PROJECTS + '/' + encodeURIComponent(name);
   const hasLineChanges = (e) => Number.isSafeInteger(e?.additions) && e.additions >= 0
     && Number.isSafeInteger(e.deletions) && e.deletions >= 0;
@@ -426,6 +433,7 @@
       if (value == null || value === '' || (Array.isArray(value) && !value.length)) return;
       fields.append(el('div', {}, el('dt', {}, key), el('dd', {}, value)));
     }
+    if (isTag(e)) add('Tag', e.ref);
     add('Commit', e.sha);
     add('Branches', e.branches?.join(', ') || e.branch);
     add('Head branch', e.head);
@@ -436,7 +444,7 @@
     add('Comments', e.comments);
     add('Assignees', e.assignees?.map(profile));
     if (e.type !== 'commit') add('Line changes', lineChanges(e));
-    for (const [label, key] of [['Created', 'created_at'], ['Updated', 'updated_at'], ['Merged', 'merged_at'], ['Closed', 'closed_at'], ['Due', 'due_on']]) {
+    for (const [label, key] of [['Created', 'created_at'], ['Updated', 'updated_at'], ['Merged', 'merged_at'], ['Released', 'released_at'], ['Closed', 'closed_at'], ['Due', 'due_on']]) {
       if (e[key]) add(label, el('time', { datetime: e[key] }, dayName.format(dateOf(e[key])) + ', ' + timeName.format(dateOf(e[key])) + ' UTC'));
     }
     const body = e.body ? el('p', { class: 'activity-body' }, e.body) : null;
@@ -452,10 +460,15 @@
   }
 
   function renderRow(e) {
-    const tone = isMerge(e) ? 'merged' : (e.state === 'closed' || e.state === 'open' ? e.state : 'neutral');
+    const tagged = isTag(e);
+    const isRelease = e.type === 'release' || e.is_release === true;
+    const tone = isMerge(e) ? 'merged' : tagged ? 'tagged' : (e.state === 'closed' || e.state === 'open' ? e.state : 'neutral');
     const names = { commit: 'Commit', pr: 'Pull request', issue: 'Issue', tag: 'Tag', release: 'Release', milestone: 'Milestone' };
-    const mark = isMerge(e) ? 'merge' : (e.type === 'tag' ? 'release' : e.type);
-    const stateText = e.type === 'commit' && e.is_merge ? 'Merge commit' : e.state || names[e.type];
+    const mark = isMerge(e) ? 'merge' : (tagged ? 'release' : e.type);
+    const stateText = e.type === 'commit' && e.is_merge ? 'Merge commit' : (tagged ? (isRelease ? 'Release' : 'Tag') : (e.state || names[e.type]));
+    const refText = tagged
+      ? [e.ref && e.ref !== e.title ? e.ref : null, e.sha ? e.sha.slice(0, 7) : null].filter(Boolean).join(' · ')
+      : (e.ref || '');
     const labelChips = (e.labels || []).map((label) => {
       const dot = el('i', { 'aria-hidden': 'true' });
       if (/^[\da-f]{6}$/i.test(label.color)) dot.style.backgroundColor = '#' + label.color;
@@ -463,7 +476,7 @@
     });
     const meta = el('div', { class: 'activity-meta' },
       el('a', { class: 'activity-repository', href: orgUrl(e.repo) }, e.repo),
-      el('span', { class: 'activity-ref' }, e.ref || ''), profile(e.author),
+      refText ? el('span', { class: 'activity-ref' }, refText) : null, profile(e.author),
       e.type === 'commit' ? lineChanges(e) : null, labelChips);
     const detail = eventDetails(e);
     const time = el('time', { class: 'activity-time', datetime: e.date, title: dayName.format(dateOf(e.date)) + ', ' + timeName.format(dateOf(e.date)) + ' UTC' }, timeName.format(dateOf(e.date)) + ' UTC');
@@ -490,7 +503,7 @@
     if (filters.repo && e.repo !== filters.repo) return false;
     if (filters.author && e.author?.login !== filters.author && e.merged_by?.login !== filters.author) return false;
     if (filters.day) {
-      const d = e.date.slice(0, 10);
+      const d = dayKey(e.date);
       if (d < filters.day || d > (filters.dayEnd || filters.day)) return false;
     }
     if (!filters.search) return true;
@@ -519,7 +532,7 @@
     const groups = [];
     let group;
     for (const e of list.slice(0, filters.shown)) {
-      const key = e.date.slice(0, 10);
+      const key = dayKey(e.date);
       if (group?.key !== key) {
         group = { key, items: el('ol', { class: 'activity-entries' }) };
         groups.push(el('section', { class: 'activity-day' },
@@ -560,7 +573,11 @@
     for (const [key, name] of Object.entries(tabs)) {
       const button = el('button', { type: 'button', role: 'tab', id: 'activity-tab-' + key },
         name, el('span', { class: 'activity-tab-count' }));
-      button.addEventListener('click', () => { filters.tab = key; resetPage(); });
+      button.addEventListener('click', () => {
+        filters.tab = key;
+        button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        resetPage();
+      });
       tablist.append(button);
     }
     tablist.addEventListener('keydown', (e) => {
@@ -606,7 +623,8 @@
 
   window.addEventListener('activity:filter', (e) => {
     if (!data) return;
-    filters.tab = 'all';
+    const requestedTab = e.detail?.tab;
+    filters.tab = requestedTab && Object.hasOwn(tabs, requestedTab) ? requestedTab : 'all';
     filters.search = filters.day = filters.dayEnd = filters.dayLabel = '';
     for (const key of ['repo', 'author']) {
       const select = $('activity-' + key);
@@ -617,12 +635,12 @@
     buildCalendar();
     resetPage();
     $('activity-feed').scrollIntoView({ behavior: reduced.matches ? 'instant' : 'smooth', block: 'start' });
-    $('activity-tab-all').focus({ preventScroll: true });
+    $('activity-tab-' + filters.tab)?.focus({ preventScroll: true });
   });
 
   const RATE_LIMIT_KEY = 'archsys:github-retry';
   const ETAG_CACHE_KEY = 'archsys:github-etags:v1';
-  const SYNC_CACHE = 'archsys:sync:v9';
+  const SYNC_CACHE = 'archsys:sync:v10';
   const REPO_INTERVAL = 180000;
   const FOCUS_INTERVAL = 60000;
   const MEMBERS_INTERVAL = 900000;
@@ -879,6 +897,94 @@
     return found;
   }
 
+  async function syncRepoTags(snapRepo, commitsBySha) {
+    const repo = snapRepo.name;
+    const root = '/repos/' + ORG + '/' + encodeURIComponent(repo);
+    let rawTags = [];
+    let rawReleases = [];
+    try {
+      [rawTags, rawReleases] = await Promise.all([
+        githubPages(root + '/tags'),
+        githubPages(root + '/releases').catch(() => []),
+      ]);
+    } catch (error) {
+      if (['404', '409'].includes(error.message)) return [];
+      throw error;
+    }
+    const releasesByTag = new Map();
+    for (const rel of rawReleases) {
+      if (rel && rel.draft === false && rel.published_at && typeof rel.tag_name === 'string') {
+        releasesByTag.set(clean(rel.tag_name), rel);
+      }
+    }
+    const existingTags = new Map(data.events.filter(e => isTag(e) && e.repo === repo).map(e => [e.ref, e]));
+    const found = [];
+    let detachedLookups = 0;
+    for (const raw of rawTags) {
+      if (!raw || typeof raw.name !== 'string') continue;
+      const ref = clean(raw.name);
+      const sha = SHA.test(raw.commit?.sha) ? raw.commit.sha : null;
+      const rel = releasesByTag.get(ref);
+      releasesByTag.delete(ref);
+      const prev = existingTags.get(ref);
+      let commitEv = sha ? commitsBySha.get(repo + '/' + sha) : null;
+      if (!commitEv && !prev?.date && sha && detachedLookups < 4) {
+        detachedLookups += 1;
+        try {
+          const detail = await github(`${root}/commits/${sha}?per_page=1`);
+          commitEv = commitEvent(detail, repo, '');
+        } catch { /* ignore detached commit lookup error */ }
+      }
+      const date = utcIso(prev?.date_kind === 'tagged' ? prev.date : (rel?.published_at || commitEv?.date || prev?.date));
+      if (!date) continue;
+      const relTitle = rel ? clean(rel.name || rel.tag_name) : '';
+      const title = relTitle && relTitle !== ref ? relTitle : (prev?.title || ref);
+      const body = (rel ? clean(rel.body) : '') || prev?.body || '';
+      const author = (rel ? actor(rel.author) : null) || prev?.author || commitEv?.author || { login: 'ahmedez-zouine', url: 'https://github.com/ahmedez-zouine', avatar: 'assets/founder-avatar.png' };
+      const url = (rel ? safeLink(rel.html_url) : null) || orgUrl(repo) + '/releases/tag/' + encodeURIComponent(raw.name);
+      found.push({
+        type: 'tag',
+        repo,
+        ref,
+        title,
+        sha: sha || prev?.sha || undefined,
+        body,
+        date,
+        date_kind: prev?.date_kind || (rel?.published_at ? 'released' : 'commit'),
+        is_release: Boolean(rel || prev?.is_release),
+        released_at: rel?.published_at ? utcIso(rel.published_at) : prev?.released_at,
+        url,
+        author,
+      });
+    }
+    for (const [ref, rel] of releasesByTag) {
+      const date = utcIso(rel.published_at);
+      if (!date) continue;
+      found.push({
+        type: 'tag',
+        repo,
+        ref,
+        title: clean(rel.name || rel.tag_name) || ref,
+        body: clean(rel.body),
+        date,
+        date_kind: 'released',
+        is_release: true,
+        released_at: date,
+        url: safeLink(rel.html_url) || orgUrl(repo) + '/releases/tag/' + encodeURIComponent(rel.tag_name),
+        author: actor(rel.author),
+      });
+    }
+    snapRepo.tags = found.length;
+    if (found.length) {
+      const sorted = [...found].sort((a, b) => b.date.localeCompare(a.date));
+      const topTag = sorted[0];
+      const topRel = sorted.find(t => t.is_release) || topTag;
+      snapRepo.latest_tag = { name: topTag.ref, title: topTag.title, url: topTag.url, date: topTag.date, type: 'tag' };
+      snapRepo.latest_release = { name: topRel.ref, title: topRel.title, url: topRel.url, date: topRel.date, type: topRel.is_release ? 'release' : 'tag' };
+    }
+    return found;
+  }
+
   async function refreshCommitStats(live) {
     // Commit details use the same public rate limit as the rest of the live sync.
     const pending = data.events.filter(e => e.type === 'commit' && !hasLineChanges(e) && SHA.test(e.sha)
@@ -974,15 +1080,18 @@
     }
     const release = p.release;
     if (raw.type === 'ReleaseEvent' && release?.draft === false && release.published_at) {
+      const ref = clean(release.tag_name);
+      const published = utcIso(release.published_at);
       return [{
-        type: 'release', repo, ref: clean(release.tag_name), title: clean(release.name || release.tag_name),
-        url: safeLink(release.html_url), date: release.published_at, author: actor(release.author)
+        type: 'tag', repo, ref, title: clean(release.name || release.tag_name) || ref,
+        body: clean(release.body), is_release: true, released_at: published, date_kind: 'released',
+        url: safeLink(release.html_url), date: published, author: actor(release.author)
       }];
     }
     if (raw.type === 'CreateEvent' && p.ref_type === 'tag' && p.ref) {
       return [{
         type: 'tag', repo, ref: clean(p.ref), title: clean(p.ref), url: orgUrl(repo) + '/releases/tag/' + encodeURIComponent(p.ref),
-        date: raw.created_at, author: actor(raw.actor)
+        date: utcIso(raw.created_at), date_kind: 'tagged', author: actor(raw.actor)
       }];
     }
     return [];
@@ -992,14 +1101,58 @@
     if (typeof object?.[field] === 'number') object[field] += by;
   }
 
+  function normalizeSnapshotEvents(snap) {
+    if (!Array.isArray(snap?.events)) return;
+    const deduped = new Map();
+    for (const ev of snap.events) {
+      if (!ev) continue;
+      const normDate = utcIso(ev.date);
+      if (normDate) ev.date = normDate;
+      if (isTag(ev)) {
+        const key = eventKey(ev);
+        const existing = deduped.get(key);
+        if (existing) {
+          const isRel = existing.is_release || ev.is_release || existing.type === 'release' || ev.type === 'release';
+          const merged = {
+            ...existing,
+            ...ev,
+            type: 'tag',
+            is_release: Boolean(isRel),
+            sha: existing.sha || ev.sha,
+            body: (ev.type === 'release' ? ev.body : existing.body) || ev.body || existing.body || '',
+            title: (ev.type === 'release' && ev.title && ev.title !== ev.ref ? ev.title : existing.title) || ev.ref,
+            date: existing.date_kind === 'tagged' ? existing.date : (ev.date || existing.date),
+          };
+          deduped.set(key, merged);
+          continue;
+        }
+        ev.type = 'tag';
+      }
+      deduped.set(eventKey(ev), ev);
+    }
+    snap.events = [...deduped.values()].sort((a, b) => b.date.localeCompare(a.date));
+    if (Array.isArray(snap.repos) && snap.totals) {
+      const tagCounts = new Map();
+      for (const ev of snap.events) {
+        if (isTag(ev)) tagCounts.set(ev.repo, (tagCounts.get(ev.repo) || 0) + 1);
+      }
+      for (const repo of snap.repos) {
+        if (!Number.isFinite(repo.tags)) repo.tags = tagCounts.get(repo.name) || 0;
+      }
+      snap.totals.tags = snap.repos.reduce((sum, repo) => sum + (repo.tags || 0), 0);
+    }
+  }
+
   function mergeUpdates(items) {
     const byKey = new Map(data.events.map((e) => [eventKey(e), e]));
     let changed = false;
     const cutoff = new Date();
     cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
     for (const e of items) {
-      const stamp = Date.parse(e?.date || '');
+      const normDate = utcIso(e?.date || '');
+      const stamp = Date.parse(normDate);
       if (!e || !e.url || !Number.isFinite(stamp)) continue;
+      e.date = normDate;
       const key = eventKey(e);
       const prev = byKey.get(key);
       const repo = data.repos.find((r) => r.name === e.repo);
@@ -1013,11 +1166,28 @@
         changed = true;
         continue;
       }
+      if (prev && isTag(e)) {
+        const nextTag = {
+          ...prev,
+          ...e,
+          type: 'tag',
+          sha: e.sha || prev.sha,
+          body: e.body || prev.body || '',
+          is_release: Boolean(prev.is_release || e.is_release),
+          released_at: e.released_at || prev.released_at,
+          date: prev.date_kind === 'tagged' ? prev.date : e.date,
+        };
+        if (JSON.stringify(nextTag) === JSON.stringify(prev)) continue;
+        byKey.set(key, nextTag);
+        changed = true;
+        continue;
+      }
       if (prev && e.date < prev.date) continue;
       if (prev && e.date === prev.date && e.updated_at === prev.updated_at && e.state === prev.state) continue;
       byKey.set(key, { ...prev, ...e });
       changed = true;
-      const field = { pr: 'prs', issue: 'issues', commit: 'commits' }[e.type];
+      const kindKey = isTag(e) ? 'tag' : e.type;
+      const field = { pr: 'prs', issue: 'issues', commit: 'commits', tag: 'tags' }[kindKey];
       if (field && !prev) {
         increment(repo, field, 1);
         increment(data.totals, field, 1);
@@ -1051,6 +1221,7 @@
     if (changed) {
       data.events = [...byKey.values()].sort((a, b) => b.date.localeCompare(a.date));
       data.totals.merge_events = data.events.filter(isMerge).length;
+      data.totals.tags = data.events.filter(isTag).length;
       data.contributors.sort((a, b) => b.commits - a.commits);
     }
     return changed;
@@ -1153,6 +1324,7 @@
     for (const e of latest.events) {
       if (e.type === 'commit') mergeLineChanges(e, existingCommits.get(eventKey(e)));
     }
+    normalizeSnapshotEvents(latest);
     data = latest;
     baseStamp = latest.generated_at;
     seen.clear();
@@ -1244,8 +1416,8 @@
           name: raw.name, url: orgUrl(raw.name), description: '', languages: {},
           topics: (raw.topics || []).map(clean), license: clean(raw.license?.spdx_id === 'NOASSERTION' ? raw.license.name : raw.license?.spdx_id) || null,
           stars: raw.stargazers_count || 0, forks: raw.forks_count || 0, watchers: null,
-          commits: 0, commits_year: 0, prs: 0, merges: 0, issues: 0, open_prs: 0, open_issues: 0,
-          commit_sync_pending: true, language_sync_pending: true, ci_status: 'unavailable',
+          commits: 0, commits_year: 0, prs: 0, merges: 0, issues: 0, tags: 0, open_prs: 0, open_issues: 0,
+          commit_sync_pending: true, tag_sync_pending: true, language_sync_pending: true, ci_status: 'unavailable',
         };
         changed = true;
       }
@@ -1261,7 +1433,7 @@
     data.repos = current;
     if (removed.size) removeObsoleteActivity(removed);
     data.totals.repos = data.org.public_repos = current.length;
-    for (const key of ['stars', 'forks', 'watchers', 'commits', 'prs', 'merges', 'issues']) {
+    for (const key of ['stars', 'forks', 'watchers', 'commits', 'prs', 'merges', 'issues', 'tags']) {
       data.totals[key] = current.reduce((sum, repo) => sum + (repo[key] || 0), 0);
     }
     updateLanguageTotals();
@@ -1355,7 +1527,7 @@
         const reposReconciled = reconcileRepositories(live);
         if (reposReconciled) snapshotChanged();
         const commitsBySha = new Map(data.events.filter(event => event.type === 'commit').map(event => [`${event.repo}/${event.sha}`, event]));
-        const pending = data.repos.filter(repo => repo.commit_sync_pending || (live.get(repo.name)?.pushed_at || '') > (repo.pushed_at || ''))
+        const pending = data.repos.filter(repo => repo.commit_sync_pending || repo.tag_sync_pending || (live.get(repo.name)?.pushed_at || '') > (repo.pushed_at || ''))
           .sort((a, b) => (live.get(b.name)?.pushed_at || '').localeCompare(live.get(a.name)?.pushed_at || ''));
         const syncedRepos = new Set();
         let pendingAllOk = true;
@@ -1369,12 +1541,18 @@
             if (rawRepo.language || Object.keys(repo.languages || {}).length > 0) {
               repo.language_sync_pending = true;
             }
-            if (mergeUpdates(commits)) {
+            let repoChanged = mergeUpdates(commits);
+            if (repoChanged || commits.length) {
               for (const event of data.events) {
                 if (event.type === 'commit' && event.repo === repo.name) commitsBySha.set(`${repo.name}/${event.sha}`, event);
               }
-              snapshotChanged();
-            } else publish();
+            }
+            const tagEvents = await syncRepoTags(repo, commitsBySha);
+            repo.tag_sync_pending = false;
+            if (mergeUpdates(tagEvents)) repoChanged = true;
+            data.totals.tags = data.repos.reduce((sum, r) => sum + (r.tags || 0), 0);
+            if (repoChanged) snapshotChanged();
+            else publish();
           } catch (error) {
             pendingAllOk = false;
             onFailure(error);
@@ -1459,6 +1637,7 @@
       cached = readSyncCache(snapshot.generated_at);
       baseStamp = cached?.base || snapshot.generated_at;
       data = cached?.snapshot || snapshot;
+      normalizeSnapshotEvents(data);
       if (data.members?.length) membersDue = Date.now() + MEMBERS_INTERVAL;
       buildFeed();
       buildCalendar(true);

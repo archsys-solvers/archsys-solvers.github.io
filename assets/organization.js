@@ -18,6 +18,7 @@
     star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z',
     fork: 'M7 8v2.5l5 3.5v2 M17 8v2.5l-5 3.5 M9.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm10 0a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm-5 13a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
     commit: 'M3 12h5m8 0h5m-5 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+    tag: 'M3.5 3.5h7.2l9.8 9.8a1.8 1.8 0 0 1 0 2.5l-4.7 4.7a1.8 1.8 0 0 1-2.5 0L3.5 10.7ZM7.6 7.6h.01',
     doc: 'M3 5c3-1.3 6.2-.8 9 1 2.8-1.8 6-2.3 9-1v14c-3-1.3-6.2-.8-9 1-2.8-1.8-6-2.3-9-1V5Zm9 1v14',
     code: 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16',
     mail: 'M3 5h18v14H3z m1 1 8 7 8-7',
@@ -271,8 +272,13 @@
         ' ',
         el('span', 'org-diff-del', '-' + compactNumber(repo.deletions))));
     }
-    if (repo.latest_release) {
-      row('Release', link(repo.latest_release.url, 'org-text-link', repo.latest_release.name));
+    if (repo.latest_tag || repo.latest_release) {
+      const latest = repo.latest_tag || repo.latest_release;
+      const label = latest.type === 'release' && repo.latest_release?.type === 'release' ? 'Latest release' : 'Latest tag';
+      const wrap = el('span', 'org-tag-detail',
+        link(latest.url, 'org-text-link', latest.name),
+        repo.tags > 1 ? el('span', 'org-panel-note', ' · ' + number.format(repo.tags) + ' tags') : null);
+      row(label, wrap);
     }
     const total = entries.reduce((s, [, b]) => s + b, 0);
     const extraLangs = entries.slice(2).filter(([, b]) => total && (b / total) >= 0.01).slice(0, 3);
@@ -312,14 +318,20 @@
       ? (defaultDescriptions[repo.name] || repo.description)
       : repo.description;
     const facts = el('div', 'org-inline-stats',
-      countStat(repo.stars, 'stars', 'star'), countStat(repo.forks, 'forks', 'fork'), countStat(repo.commits, 'commits', 'commit'));
+      countStat(repo.stars, 'stars', 'star'), countStat(repo.forks, 'forks', 'fork'), countStat(repo.commits, 'commits', 'commit'),
+      repo.tags > 0 ? countStat(repo.tags, repo.tags === 1 ? 'tag' : 'tags', 'tag') : null);
     const links = el('div', 'org-repo-links',
       filterButton('Filter activity timeline by ' + repo.name, { repo: repo.name }, 'org-pill-link org-link-btn', icon('pulse'), 'Activity'),
       link(repo.url, 'org-pill-link', icon('code'), 'Code'));
     if (repo.docs_url) links.append(link(repo.docs_url, 'org-pill-link org-pill-docs', icon('doc'), 'Docs'));
+    const latestTag = repo.latest_tag || repo.latest_release;
+    const tagPill = latestTag
+      ? filterButton('View tags for ' + repo.name + ' (' + latestTag.name + ')', { repo: repo.name, tab: 'tag' }, 'org-tag-pill', icon('tag'), latestTag.name)
+      : null;
     const headLeft = el('div', 'org-card-badge-group',
       el('span', 'org-repo-symbol', icon('repo')),
-      el('span', 'org-stack-pill', primaryLang));
+      el('span', 'org-stack-pill', primaryLang),
+      tagPill);
     const card = el('article', 'org-repo-card',
       el('div', 'org-card-head', headLeft, ciBadge(repo.ci, repo.ci_status)),
       title, desc ? el('p', 'org-repo-description', desc) : el('p', 'org-repo-description', ''),

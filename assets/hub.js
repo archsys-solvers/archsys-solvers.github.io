@@ -41,7 +41,7 @@
     });
     const quantity = (n, unit) => `${number.format(n)} ${unit}${n === 1 ? '' : 's'}`;
     byId('detail-repos').textContent = [
-      [totals.stars, 'star'], [totals.forks, 'fork'], [totals.watchers, 'watcher']
+      [totals.stars, 'star'], [totals.forks, 'fork'], ...(totals.tags ? [[totals.tags, 'tag']] : []), [totals.watchers, 'watcher']
     ].filter(([n]) => Number.isFinite(n)).map(([n, unit]) => quantity(n, unit)).join(' · ');
     const recent = repos.reduce((sum, repo) => sum + (repo.commits_year || 0), 0);
     byId('detail-commits').textContent = Number.isFinite(recent) ? `${number.format(recent)} past 12 months` : 'Across public branches';

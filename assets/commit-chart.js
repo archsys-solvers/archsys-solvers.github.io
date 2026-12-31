@@ -44,7 +44,8 @@
     'recir-contributing-meta': '#475569',
     'archsys-solvers.github.io': '#0284c7',
     '.github': '#94a3b8',
-    'Frac2L': '#15803d'
+    'Frac2L': '#15803d',
+    'hetero-roofline-bench': '#0d9488'
   };
   const PALETTE = [
     '#2055c5', '#0f766e', '#3b82f6', '#475569', '#0284c7', '#94a3b8',
@@ -138,7 +139,8 @@
     const rawEvents = [];
     const maxAllowed = (Math.floor(Date.now() / DAY) + 1) * DAY;
     for (const ev of snapshot.events || []) {
-      if ((ev.type !== 'commit' && ev.type !== 'pr') || !repoMap.has(ev.repo)) continue;
+      const isTagEv = ev.type === 'tag' || ev.type === 'release';
+      if ((ev.type !== 'commit' && ev.type !== 'pr' && !isTagEv) || !repoMap.has(ev.repo)) continue;
       const stamp = Date.parse(ev.date);
       if (!Number.isFinite(stamp) || stamp >= maxAllowed) continue;
       earliest = earliest === null ? stamp : Math.min(earliest, stamp);
@@ -155,12 +157,16 @@
       const d = new Date(stamp);
       const hour = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
       const lines = (ev.additions || 0) + (ev.deletions || 0);
-      const kind = ev.type === 'pr' ? 'pr' : (ev.is_merge === true ? 'merge' : 'commit');
-      const radius = kind === 'merge'
-        ? Math.min(5.2, 4.1 + Math.log10(1 + lines) * 0.28)
-        : kind === 'pr'
-          ? Math.min(5.2, 4.0 + Math.log10(1 + lines) * 0.28)
-          : Math.min(4.6, 2.9 + Math.log10(1 + lines) * 0.38);
+      const isTagEv = ev.type === 'tag' || ev.type === 'release';
+      const isRelease = ev.type === 'release' || ev.is_release === true;
+      const kind = isTagEv ? 'tag' : (ev.type === 'pr' ? 'pr' : (ev.is_merge === true ? 'merge' : 'commit'));
+      const radius = kind === 'tag'
+        ? 4.75
+        : kind === 'merge'
+          ? Math.min(5.2, 4.1 + Math.log10(1 + lines) * 0.28)
+          : kind === 'pr'
+            ? Math.min(5.2, 4.0 + Math.log10(1 + lines) * 0.28)
+            : Math.min(4.6, 2.9 + Math.log10(1 + lines) * 0.38);
       let hash = 0;
       const seed = ev.sha || ev.ref || ev.title || '';
       for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
@@ -169,14 +175,15 @@
         color: info.color,
         kind,
         type: ev.type,
+        isRelease,
         state: ev.state || '',
         stamp,
         xNorm: range === 'week' ? (Math.floor((stamp - winStart) / DAY) + .5) / 7 : (stamp - winStart) / span,
         hour,
         radius,
         hash,
-        title: ev.title || (ev.type === 'pr' ? 'Pull request' : 'Commit'),
-        ref: ev.ref || (ev.sha ? ev.sha.slice(0, 7) : ''),
+        title: ev.title || (isTagEv ? (ev.ref || 'Tag') : ev.type === 'pr' ? 'Pull request' : 'Commit'),
+        ref: isTagEv ? (ev.ref || (ev.sha ? ev.sha.slice(0, 7) : '')) : (ev.ref || (ev.sha ? ev.sha.slice(0, 7) : '')),
         url: safeCommitUrl(ev.url),
         additions: ev.additions,
         deletions: ev.deletions,
@@ -184,7 +191,7 @@
         py: 0
       });
     }
-    const kindOrder = { commit: 0, merge: 1, pr: 2 };
+    const kindOrder = { commit: 0, merge: 1, pr: 2, tag: 3 };
     points.sort((a, b) => a.stamp - b.stamp || kindOrder[a.kind] - kindOrder[b.kind]);
 
     reposMeta = [...repoMap.values()].sort((a, b) =>
@@ -599,6 +606,40 @@
           ctx.globalAlpha = 0.85;
           ctx.stroke();
         }
+      } else if (p.kind === 'tag') {
+        const s = r * 1.12;
+        const traceTag = (scale) => {
+          ctx.beginPath();
+          ctx.moveTo(p.px - scale * 0.82, p.py - scale * 0.82);
+          ctx.lineTo(p.px + scale * 0.08, p.py - scale * 0.82);
+          ctx.lineTo(p.px + scale * 0.96, p.py + scale * 0.06);
+          ctx.lineTo(p.px + scale * 0.06, p.py + scale * 0.96);
+          ctx.lineTo(p.px - scale * 0.82, p.py + scale * 0.08);
+          ctx.closePath();
+        };
+        ctx.lineJoin = 'round';
+        traceTag(s);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = dimmed ? 0.14 : (isSelected ? 0.98 : 0.92);
+        ctx.fill();
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = dimmed ? 0.24 : 0.96;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(p.px - s * 0.34, p.py - s * 0.34, Math.max(1.05, r * 0.24), 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = dimmed ? 0.35 : 0.96;
+        ctx.fill();
+
+        if (isSelected) {
+          traceTag(s + 2.4);
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = p.color;
+          ctx.globalAlpha = 0.85;
+          ctx.stroke();
+        }
       } else {
         ctx.beginPath();
         ctx.arc(p.px, p.py, r, 0, Math.PI * 2);
@@ -655,6 +696,16 @@
       inner.setAttribute('r', '1.3');
       inner.setAttribute('fill', '#ffffff');
       svg.append(path, inner);
+    } else if (kind === 'tag') {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', 'M1.9 1.9h4.3l4.2 4.2-4.3 4.3-4.2-4.2Z');
+      path.setAttribute('fill', 'currentColor');
+      const hole = document.createElementNS(ns, 'circle');
+      hole.setAttribute('cx', '4.25');
+      hole.setAttribute('cy', '4.25');
+      hole.setAttribute('r', '1.05');
+      hole.setAttribute('fill', '#ffffff');
+      svg.append(path, hole);
     } else {
       const circle = document.createElementNS(ns, 'circle');
       circle.setAttribute('cx', '6');
@@ -696,7 +747,11 @@
     if (p.kind !== 'commit') {
       const kindEl = document.createElement('span');
       kindEl.className = 'tip-kind';
-      kindEl.textContent = p.kind === 'merge' ? 'Merge' : ('PR' + (p.state ? ' · ' + p.state : ''));
+      kindEl.textContent = p.kind === 'tag'
+        ? (p.isRelease ? 'Release' : 'Tag')
+        : p.kind === 'merge'
+          ? 'Merge'
+          : ('PR' + (p.state ? ' · ' + p.state : ''));
       metaEl.append(kindEl);
     }
     const timeSpan = document.createElement('span');
@@ -721,7 +776,9 @@
       linkEl.href = p.url;
       linkEl.target = '_blank';
       linkEl.rel = 'noopener noreferrer';
-      linkEl.textContent = (p.kind === 'pr' ? 'View pull request on GitHub \u2197' : 'View commit on GitHub \u2197');
+      linkEl.textContent = p.kind === 'tag'
+        ? (p.isRelease ? 'View release on GitHub \u2197' : 'View tag on GitHub \u2197')
+        : (p.kind === 'pr' ? 'View pull request on GitHub \u2197' : 'View commit on GitHub \u2197');
       nodes.push(linkEl);
     }
 
@@ -778,12 +835,13 @@
       : visiblePoints;
     byId('commit-chart-count').textContent = number.format(scopedPoints.length);
     if (unitCountEl) {
-      const activeKinds = ['commit', 'merge', 'pr'].filter(k => !hiddenKinds.has(k));
+      const activeKinds = ['commit', 'merge', 'pr', 'tag'].filter(k => !hiddenKinds.has(k));
       const n = scopedPoints.length;
       if (activeKinds.length === 1) {
         const k = activeKinds[0];
         unitCountEl.textContent = k === 'commit' ? (n === 1 ? 'commit' : 'commits')
           : k === 'merge' ? (n === 1 ? 'merge' : 'merges')
+          : k === 'tag' ? (n === 1 ? 'tag' : 'tags')
           : (n === 1 ? 'pull request' : 'pull requests');
       } else {
         unitCountEl.textContent = n === 1 ? 'event' : 'events';
@@ -798,7 +856,7 @@
     if (resetBtn) resetBtn.hidden = hidden.size === 0 && hiddenKinds.size === 0;
     const msg = byId('commit-chart-message');
     msg.textContent = !reposMeta.length ? 'No public repositories'
-      : hidden.size === reposMeta.length || hiddenKinds.size === 3 ? 'Select a repository or event type below to show activity'
+      : hidden.size === reposMeta.length || hiddenKinds.size >= shapeButtons.length ? 'Select a repository or event type below to show activity'
       : !visiblePoints.length ? 'No activity in this period' : '';
     msg.hidden = !msg.textContent;
 
